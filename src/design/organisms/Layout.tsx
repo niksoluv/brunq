@@ -7,12 +7,12 @@ import MuiTypography from "@mui/material/Typography";
 import { navigate } from "../../router";
 import { ErrorBoundary } from "./ErrorBoundary";
 
-// Parity note: hash list is byte-identical to the v1 Layout (contract Rule 7).
-// v1 sends "Plants" to the overview route — preserved as-is pending a
-// deliberate fix decision outside this migration.
+// Bug fix (operator report, 2026-12-09): v1 sent "Plants" to the overview
+// route (""); the missing hash was a latent v1 defect — the plant-list route
+// existed at #/plants all along (see router.ts). Failing test added first.
 const NAV_ITEMS: { label: string; hash: string }[] = [
   { label: "Today", hash: "" },
-  { label: "Plants", hash: "" },
+  { label: "Plants", hash: "/plants" },
   { label: "Add plant", hash: "/add" },
   { label: "Settings", hash: "/settings" },
 ];

@@ -75,7 +75,7 @@ description: "Task list for feature implementation"
 
 - [x] T018 [P] [US1] Implement atoms `Button`, `TextField`, `Checkbox`, `Typography` per catalog rows in `src/design/atoms/` (wrapper shape per contract Rule 3); make T008–T011 green ✓
 - [x] T019 [P] [US1] Implement molecules `Banner`, `ConfirmDialog`, `EmptyState`, `StatusPill`, `DeviceNotice` per catalog rows in `src/design/molecules/`; make T012–T016 green ✓
-- [x] T020 [US1] Implement organism `Layout` in `src/design/organisms/Layout.tsx` (app bar + bottom navigation + existing `ErrorBoundary` wrapping preserved), re-export `Layout` and all new components via `src/design/index.ts` (contract Rule 1 list); make T017 green ✓ (ErrorBoundary moved into the design layer per analysis C1; nav hash list kept byte-identical to v1 — the v1 "Plants"→overview route quirk is preserved pending a deliberate post-migration fix)
+- [x] T020 [US1] Implement organism `Layout` in `src/design/organisms/Layout.tsx` (app bar + bottom navigation + existing `ErrorBoundary` wrapping preserved), re-export `Layout` and all new components via `src/design/index.ts` (contract Rule 1 list); make T017 green ✓ (ErrorBoundary moved into the design layer per analysis C1; nav hash list kept byte-identical to v1 at migration time — see the post-feature bug fix below)
 - [x] T021 [US1] Swap imports in `src/App.tsx`, `src/components/overview/OverviewScreen.tsx`, `src/components/plant-list/PlantListScreen.tsx`, `src/components/plant-detail/PlantDetailScreen.tsx`, `src/components/settings/SettingsScreen.tsx`, `src/components/add-plant/AddPlantScreen.tsx` (and `src/components/shared/DeviceNotice.tsx` consumer path) from `components/shared/*` to `src/design/index.ts`; behavior unchanged (FR-005) ✓ (plus detail sections: `EditDeleteSection`, `HistorySection`, `InfoSection`; `AddPlantScreen` had no shared imports)
 - [x] T022 [US1] Delete migrated legacy files `src/components/shared/Layout.tsx`, `Banner.tsx`, `ConfirmDialog.tsx`, `EmptyState.tsx`, `DeviceNotice.tsx` and their now-unused CSS rules in `src/styles/app.css` (`.layout-*`, `.banner*`, `.dialog*`, `.empty-state`) — verify with a grep that no references remain (FR-006; keep rules still used by unmigrated screens) ✓ (deleted files + `.layout-*`/`.dialog*` + error-boundary original; `.banner*` KEPT — still referenced by `AddPlantScreen`/`SettingsScreen` until US2/US4)
 - [x] T023 [US1] Run all gates + dark-mode smoke + `du -sh dist` (record in plan per quickstart.md) and commit ("[002] US1 shell + shared components") ✓ 138/138 suites, lint+typecheck clean, dist 598 KB (font-scope fix per amended research §R4: latin-only woff2, weights 400/500/700)
@@ -153,6 +153,10 @@ description: "Task list for feature implementation"
 - [x] T038 [P] [US5] Measure `du -sh dist` post-`npm run build` and record the measured end state + delta in `specs/002-mui-atomic-ui/plan.md` §Bundle Delta (FR-011 / SC-003; ceiling 771 KB — if exceeded, stop and surface the finding, do not silently trim) ✓ **731 KB — ceiling met**, delta recorded with driver breakdown
 - [x] T039 [US5] Update `README.md` "How it is built" UI row (React 18 + component-library design layer src/design/, atomic design tiers) and add the design-layer contract to the "How it is built" pointer list ✓
 - [x] T040 [US5] Run the complete final validation: `npm run typecheck && npm run lint && npm test && npm run build` all green; commit ("[002] legacy styles retired — feature complete") ✓
+
+### Post-feature bug fix (operator report, 2026-12-09)
+
+- [x] T041 [bugfix] The v1 "Plants" nav item pointed at the overview route (`""`) — a latent v1 defect, preserved byte-identically during migration per FR-005. Reproduced with a failing test in `tests/design/Layout.test.tsx` ("navigates to the plant list from the Plants nav item" — RED: hash stayed empty), then fixed in `src/design/organisms/Layout.tsx` (`hash: "/plants"`, the route `router.ts` always supported). GREEN: 146/146 suites.
 
 ---
 

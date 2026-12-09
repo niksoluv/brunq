@@ -53,6 +53,17 @@ describe("Layout organism", () => {
     expect(window.location.hash).toBe("#/add");
   });
 
+  it("navigates to the plant list from the Plants nav item (bug report: Plants showed the overview)", async () => {
+    window.location.hash = "";
+    render(
+      <Layout active="Plants">
+        <p>x</p>
+      </Layout>,
+    );
+    await userEvent.setup().click(screen.getByRole("button", { name: "Plants" }));
+    expect(window.location.hash).toBe("#/plants");
+  });
+
   it("renders failures instead of swallowing them (principle V)", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     render(

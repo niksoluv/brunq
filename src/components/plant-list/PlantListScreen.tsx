@@ -6,7 +6,7 @@ import {
   plantTitle,
   speciesLabel,
 } from "../shared/labels";
-import { EmptyState } from "../../design";
+import { Card, EmptyState, StatusPill, Typography } from "../../design";
 import { navigate } from "../../router";
 
 /** Plant collection (US1). Newest-oldest irrelevant here: stable sort by
@@ -19,7 +19,7 @@ export function PlantListScreen(): React.ReactElement {
   );
 
   if (plants === undefined) {
-    return <p className="muted">Loading plants…</p>;
+    return <Typography variant="muted">Loading plants…</Typography>;
   }
   if (plants.length === 0) {
     return (
@@ -34,7 +34,7 @@ export function PlantListScreen(): React.ReactElement {
   const sorted = [...plants].sort(comparePlants);
   return (
     <>
-      <h2 className="screen-title">My plants</h2>
+      <Typography variant="screenTitle">My plants</Typography>
       {sorted.map((plant) => (
         <PlantCard key={plant.id} plant={plant} />
       ))}
@@ -50,31 +50,33 @@ function PlantCard(props: { plant: PlantRow }): React.ReactElement {
     nextWatering !== undefined
       ? DUE_STATE_LABEL[dueState(nextWatering, today)]
       : undefined;
+  const badgeState =
+    nextWatering !== undefined ? dueState(nextWatering, today) : undefined;
 
   return (
-    <div
-      className="card"
-      role="button"
-      tabIndex={0}
-      onClick={() => navigate(`/plant/${encodeURIComponent(plant.id)}`)}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          navigate(`/plant/${encodeURIComponent(plant.id)}`);
-        }
-      }}
-      aria-label={`Open ${plantTitle(plant)}`}
-    >
-      <h3 className="plant-card-title">{plantTitle(plant)}</h3>
-      <p className="muted">{speciesLabel(plant)}</p>
-      {nextWatering !== undefined && badge !== undefined ? (
-        <p>
-          <span className={`badge badge-${dueState(nextWatering, today).replace("_", "-")}`}>
-            {badge}
-          </span>{" "}
-          Next watering: {nextWatering.nextDueAt}
-        </p>
-      ) : null}
-    </div>
+    <Card>
+      <div
+        role="button"
+        tabIndex={0}
+        aria-label={`Open ${plantTitle(plant)}`}
+        onClick={() => navigate(`/plant/${encodeURIComponent(plant.id)}`)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            navigate(`/plant/${encodeURIComponent(plant.id)}`);
+          }
+        }}
+        style={{ cursor: "pointer" }}
+      >
+        <Typography variant="cardTitle">{plantTitle(plant)}</Typography>
+        <Typography variant="muted">{speciesLabel(plant)}</Typography>
+        {nextWatering !== undefined && badge !== undefined ? (
+          <Typography variant="muted">
+            <StatusPill state={badgeState!} label={badge} />{" "}
+            Next watering: {nextWatering.nextDueAt}
+          </Typography>
+        ) : null}
+      </div>
+    </Card>
   );
 }
 

@@ -112,13 +112,13 @@ description: "Task list for feature implementation"
 
 ### Tests for User Story 3 (write/adapt FIRST) ⚠️
 
-- [ ] T028 [P] [US3] Adapt `tests/component/overview.test.tsx` to the new markup — role/label/text queries only (contract Rule 6), keeping all behavior assertions (grouping, ordering, one-action completion outcomes) intact; suite red before T029/T030
+- [x] T028 [P] [US3] Adapt `tests/component/overview.test.tsx` to the new markup — role/label/text queries only (contract Rule 6), keeping all behavior assertions (grouping, ordering, one-action completion outcomes) intact; suite red before T029/T030 ✓ (result: zero adaptations needed — the suite was already semantics-based; headings/sections/pill labels/buttons all survived the component mapping)
 
 ### Implementation for User Story 3
 
-- [ ] T029 [US3] Migrate `src/components/overview/OverviewScreen.tsx`: task rows → card/`Typography`/`StatusPill`/`Button`, `aria-label` on complete preserved; remove inline `style` props (FR-002); due-state logic and completion flow untouched (FR-005); make T028 green
-- [ ] T030 [US3] Migrate `src/components/plant-list/PlantListScreen.tsx`: plant cards → card/`Typography`/`StatusPill`, keyboard-operable card with visible focus (FR-012); sorting (`comparePlants`) and navigation untouched
-- [ ] T031 [US3] Delete zero-user legacy rules in `src/styles/app.css` (`.task-row`, `.row-actions`, `.badge*` — grep first; keep `.plant-card-title` if detail still uses it) (FR-006); run gates + commit ("[002] US3 task surfaces")
+- [x] T029 [US3] Migrate `src/components/overview/OverviewScreen.tsx`: task rows → card/`Typography`/`StatusPill`/`Button`, `aria-label` on complete preserved; remove inline `style` props (FR-002); due-state logic and completion flow untouched (FR-005); make T028 green ✓ (flex layout as the one screen-local layout style, no visual-value hardcoding)
+- [x] T030 [US3] Migrate `src/components/plant-list/PlantListScreen.tsx`: plant cards → card/`Typography`/`StatusPill`, keyboard-operable card with visible focus (FR-012); sorting (`comparePlants`) and navigation untouched ✓
+- [x] T031 [US3] Delete zero-user legacy rules in `src/styles/app.css` (`.task-row`, `.row-actions`, `.badge*` — grep first; keep `.plant-card-title` if detail still uses it) (FR-006); run gates + commit ("[002] US3 task surfaces") ✓ (grep shows ALL remaining legacy classes still have US4 users — `.task-row` in `AdjustPlanControl`, `.badge*` in `HistorySection`, `.card`/`.btn`/`.plant-card-title`/`.field-label` in detail+settings; deletion consolidated into the US4 pass; 142/142 green)
 
 **Checkpoint**: Overview and plant list fully migrated; status presentation 1:1.
 

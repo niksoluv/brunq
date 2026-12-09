@@ -8,7 +8,7 @@ import {
 import { dueState, todayISO } from "../../domain/schedule";
 import type { DueState } from "../../domain/schedule";
 import { ACTIVITY_LABEL, DUE_STATE_LABEL, plantTitle } from "../shared/labels";
-import { EmptyState } from "../../design";
+import { Button, Card, EmptyState, StatusPill, Typography } from "../../design";
 
 type TaskGroup = "overdue" | "due_today" | "upcoming";
 
@@ -49,7 +49,9 @@ export function OverviewScreen(): React.ReactElement {
     [],
     undefined,
   );
-  if (plants === undefined) return <p className="muted">Loading…</p>;
+  if (plants === undefined) {
+    return <Typography variant="muted">Loading…</Typography>;
+  }
 
   const today = todayISO();
   const tasks = collectTasks(plants, today);
@@ -64,13 +66,13 @@ export function OverviewScreen(): React.ReactElement {
 
   return (
     <>
-      <h2 className="screen-title">Today</h2>
+      <Typography variant="screenTitle">Today</Typography>
       {GROUPS.map((group) => {
         const groupTasks = tasks.filter((task) => task.group === group);
         if (groupTasks.length === 0) return null;
         return (
           <section key={group} aria-label={DUE_STATE_LABEL[group]}>
-            <h3 className="group-heading">{DUE_STATE_LABEL[group]}</h3>
+            <Typography variant="groupHeading">{DUE_STATE_LABEL[group]}</Typography>
             {groupTasks.map((task) => (
               <TaskRow
                 key={`${task.plant.id}::${task.activity.type}`}
@@ -100,31 +102,35 @@ function TaskRow(props: { task: PlantTask; today: string }): React.ReactElement 
   };
 
   return (
-    <div className="card">
-      <div className="task-row">
-        <div className="grow">
-          <h4 className="plant-card-title" style={{ margin: 0 }}>
+    <Card>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 12,
+          flexWrap: "wrap",
+        }}
+      >
+        <div style={{ flex: 1 }}>
+          <Typography variant="cardTitle">
             {label} · {plantName}
-          </h4>
-          <p className="muted" style={{ margin: 0 }}>
+          </Typography>
+          <Typography variant="muted">
             Due {task.activity.nextDueAt} ·{" "}
             {task.activity.lastCompletedAt !== null
               ? `last done ${task.activity.lastCompletedAt}`
               : "never done yet"}
-          </p>
+          </Typography>
         </div>
-        <span className={`badge badge-${task.group.replace("_", "-")}`}>
-          {DUE_STATE_LABEL[task.group]}
-        </span>
-        <button
-          type="button"
-          className="btn btn-primary"
+        <StatusPill state={task.group} label={DUE_STATE_LABEL[task.group]} />
+        <Button
           onClick={complete}
-          aria-label={`Complete ${label} for ${plantName}`}
+          ariaLabel={`Complete ${label} for ${plantName}`}
+          variant="primary"
         >
           Complete
-        </button>
+        </Button>
       </div>
-    </div>
+    </Card>
   );
 }

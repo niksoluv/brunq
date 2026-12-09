@@ -42,11 +42,11 @@ description: "Task list for feature implementation"
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete
 
-- [ ] T003 Write failing suite `tests/design/theme.test.ts` per FR-009: assert the theme reproduces **every** light and dark value in the mapping table of `specs/002-mui-atomic-ui/data-model.md` (§Theme model: palette primary/error/warning/info/background/paper/text/divider/soft tones, shape borderRadius, spacing multiples) — suite must fail (no `src/design/theme.ts` yet)
-- [ ] T004 Implement `src/design/theme.ts` per data-model.md §Theme model (single `createTheme`, light + dark color schemes, values verbatim from `tokens.css`) and make `tests/design/theme.test.ts` green (FR-002, research §R6)
-- [ ] T005 Write failing suite `tests/design/DesignProvider.test.tsx` per FR-009: provider mounts children, uses the theme from `src/design/theme.ts`, follows `prefers-color-scheme` via mocked `matchMedia` (both schemes), defines no manual toggle — must fail (no provider yet)
-- [ ] T006 Implement `src/design/ThemeProvider.tsx` per contract Rule 5 (provider + baseline styles + `@fontsource/roboto` imports; research §R4), export `DesignProvider` via `src/design/index.ts`, and wrap `<App/>` in `src/main.tsx`; make `tests/design/DesignProvider.test.tsx` green
-- [ ] T007 Run all gates (`npm run typecheck && npm run lint && npm test`) green and commit ("[002] theme + provider foundation")
+- [x] T003 Write failing suite `tests/design/theme.test.ts` per FR-009: assert the theme reproduces **every** light and dark value in the mapping table of `specs/002-mui-atomic-ui/data-model.md` (§Theme model: palette primary/error/warning/info/background/paper/text/divider/soft tones, shape borderRadius, spacing multiples) — suite must fail (no `src/design/theme.ts` yet) ✓ RED confirmed, then GREEN (soft tones implemented as per-scheme custom CSS vars `--brunq-soft-*`; research §R6 media-selector decision)
+- [x] T004 Implement `src/design/theme.ts` per data-model.md §Theme model (single `createTheme`, light + dark color schemes, values verbatim from `tokens.css`) and make `tests/design/theme.test.ts` green (FR-002, research §R6) ✓
+- [x] T005 Write failing suite `tests/design/DesignProvider.test.tsx` per FR-009: provider mounts children, uses the theme from `src/design/theme.ts`, follows `prefers-color-scheme` via mocked `matchMedia` (both schemes), defines no manual toggle — must fail (no provider yet) ✓ RED confirmed, then GREEN (observable contract: `systemMode` propagation + runtime vars; resolution is pure CSS per v9 `colorSchemeSelector: "media"`)
+- [x] T006 Implement `src/design/ThemeProvider.tsx` per contract Rule 5 (provider + baseline styles + `@fontsource/roboto` imports; research §R4), export `DesignProvider` via `src/design/index.ts`, and wrap `<App/>` in `src/main.tsx`; make `tests/design/DesignProvider.test.tsx` green ✓
+- [x] T007 Run all gates (`npm run typecheck && npm run lint && npm test`) green and commit ("[002] theme + provider foundation") ✓ 102/102 tests
 
 **Checkpoint**: Theme + provider foundation ready — user story implementation can begin.
 

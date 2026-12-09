@@ -41,8 +41,14 @@ export default tseslint.config(
       "@typescript-eslint/no-floating-promises": "error",
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "warn",
-      // Design-layer import boundary (specs/002-mui-atomic-ui/contracts/
-      // design-layer.md Rule 2): only src/design/** may use the library.
+    },
+  },
+  {
+    // Design-layer import boundary (specs/002-mui-atomic-ui/contracts/
+    // design-layer.md Rule 2): application code uses the library only
+    // through src/design/**.
+    files: ["src/**/*.ts", "src/**/*.tsx"],
+    rules: {
       "no-restricted-imports": [
         "error",
         {
@@ -52,6 +58,25 @@ export default tseslint.config(
               message:
                 "Design-layer contract Rule 2: import UI through src/design/index.ts; library packages are allowed only inside src/design/**.",
             },
+            {
+              regex: "(^|/)design/(?!index(?:\\.[jt]sx?)?$)",
+              message:
+                "Design-layer contract Rule 2: import only via src/design/index.ts (the single public surface).",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // Test instrumentation may probe library hooks directly, but still
+    // reaches the design layer only via its public surface.
+    files: ["tests/**/*.ts", "tests/**/*.tsx"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
             {
               regex: "(^|/)design/(?!index(?:\\.[jt]sx?)?$)",
               message:

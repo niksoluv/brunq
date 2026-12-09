@@ -41,6 +41,30 @@ export default tseslint.config(
       "@typescript-eslint/no-floating-promises": "error",
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "warn",
+      // Design-layer import boundary (specs/002-mui-atomic-ui/contracts/
+      // design-layer.md Rule 2): only src/design/** may use the library.
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["@mui/*", "@emotion/*", "@fontsource/*"],
+              message:
+                "Design-layer contract Rule 2: import UI through src/design/index.ts; library packages are allowed only inside src/design/**.",
+            },
+            {
+              regex: "(^|/)design/(?!index(?:\\.[jt]sx?)?$)",
+              message:
+                "Design-layer contract Rule 2: import only via src/design/index.ts (the single public surface).",
+            },
+          ],
+        },
+      ],
     },
+  },
+  {
+    // The design layer itself owns every library import (contract Rule 1).
+    files: ["src/design/**/*.ts", "src/design/**/*.tsx"],
+    rules: { "no-restricted-imports": "off" },
   },
 );

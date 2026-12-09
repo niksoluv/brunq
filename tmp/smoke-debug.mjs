@@ -1,0 +1,13 @@
+﻿import { chromium } from "playwright-core";
+const browser = await chromium.launch({ channel: "msedge", headless: true });
+const page = await (await browser.newContext()).newPage();
+const lines = [];
+page.on("console", (m) => lines.push(`[${m.type()}] ${m.text()}`));
+page.on("pageerror", (e) => lines.push(`[pageerror] ${e.message}`));
+await page.goto("http://localhost:5173/");
+await page.waitForTimeout(6000);
+const body = (await page.locator("#root").innerText()).slice(0, 400);
+await page.screenshot({ path: "tmp/smoke/debug.png", fullPage: true });
+console.log("BODY:", JSON.stringify(body));
+console.log("LOGS:\n" + lines.slice(0, 30).join("\n"));
+await browser.close();

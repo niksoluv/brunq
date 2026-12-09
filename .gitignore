@@ -1,0 +1,23 @@
+# dependencies / build
+node_modules/
+dist/
+dev-dist/
+build/
+coverage/
+
+# env & logs
+.env*
+*.log
+
+# tooling / editors
+.vscode/
+.idea/
+*.swp
+*.tmp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# agent/scaffolding private artifacts
+.claude/

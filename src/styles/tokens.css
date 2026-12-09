@@ -1,0 +1,162 @@
+/* brunq design tokens — plain CSS custom properties (research §R9).
+   Light is default; dark values swap under prefers-color-scheme. */
+:root {
+  --c-bg: #f6f8f4;
+  --c-surface: #ffffff;
+  --c-surface-alt: #eef3ea;
+  --c-border: #dfe7d8;
+  --c-text: #22331f;
+  --c-text-muted: #5d6b55;
+  --c-primary: #2f6f3e;
+  --c-primary-strong: #24572f;
+  --c-primary-soft: #e3efe2;
+  --c-danger: #a33a2a;
+  --c-danger-soft: #f6e3df;
+  --c-warn: #8a6d1f;
+  --c-warn-soft: #f4ecd6;
+  --c-info-soft: #e2ecf5;
+  --c-info: #31597a;
+
+  --radius: 10px;
+  --radius-sm: 6px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --shadow: 0 1px 3px rgba(34, 51, 31, 0.1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --c-bg: #17211a;
+    --c-surface: #1f2b23;
+    --c-surface-alt: #243528;
+    --c-border: #37503c;
+    --c-text: #e8efe6;
+    --c-text-muted: #9fb09a;
+    --c-primary: #6fbf7d;
+    --c-primary-strong: #8fd49c;
+    --c-primary-soft: #254030;
+    --c-danger: #e28d7d;
+    --c-danger-soft: #472420;
+    --c-warn: #d9bd6c;
+    --c-warn-soft: #3d3320;
+    --c-info-soft: #22323f;
+    --c-info: #7ba7cc;
+    --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--c-bg);
+  color: var(--c-text);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font: inherit;
+}
+
+/* Shared primitives */
+.card {
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+  padding: var(--space-4);
+  box-shadow: var(--shadow);
+  margin-bottom: var(--space-3);
+}
+
+.btn {
+  display: inline-block;
+  border: 1px solid var(--c-border);
+  background: var(--c-surface);
+  color: var(--c-text);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-4);
+  cursor: pointer;
+}
+
+.btn:hover {
+  border-color: var(--c-primary);
+}
+
+.btn-primary {
+  background: var(--c-primary);
+  border-color: var(--c-primary-strong);
+  color: #fff;
+}
+
+.btn-danger {
+  background: transparent;
+  border-color: var(--c-danger);
+  color: var(--c-danger);
+}
+
+.btn:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--c-primary);
+  outline-offset: 1px;
+}
+
+.badge {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.badge-overdue {
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+}
+
+.badge-due-today {
+  background: var(--c-warn-soft);
+  color: var(--c-warn);
+}
+
+.badge-upcoming {
+  background: var(--c-primary-soft);
+  color: var(--c-primary-strong);
+}
+
+.muted {
+  color: var(--c-text-muted);
+}
+
+.field-label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: var(--space-1);
+}
+
+input,
+select,
+textarea {
+  background: var(--c-surface);
+  color: var(--c-text);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+  font: inherit;
+  width: 100%;
+}

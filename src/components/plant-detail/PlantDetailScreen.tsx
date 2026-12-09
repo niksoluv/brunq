@@ -1,0 +1,62 @@
+import { useLiveQuery } from "dexie-react-hooks";
+import { plantsRepository, speciesRepository } from "../../data/repositories";
+import { PlanSection } from "./PlanSection";
+import { InfoSection } from "./InfoSection";
+import { AdjustPlanControl } from "./AdjustPlanControl";
+import { HistorySection } from "./HistorySection";
+import { EditDeleteSection } from "./EditDeleteSection";
+import { EmptyState } from "../shared/EmptyState";
+import { navigate } from "../../router";
+import { plantTitle } from "../shared/labels";
+
+/**
+ * Plant detail (US1+US3+US4): header, plan, care info/tips, plan
+ * adjustments, immutable history, edit + confirmed delete.
+ */
+export function PlantDetailScreen(props: {
+  plantId: string;
+}): React.ReactElement {
+  const plant = useLiveQuery(
+    async () => {
+      const row = await plantsRepository.get(props.plantId);
+      return row ?? null;
+    },
+    [props.plantId],
+    undefined,
+  );
+  const species = useLiveQuery(
+    async () =>
+      plant?.speciesId == null
+        ? Promise.resolve(null)
+        : speciesRepository.get(plant.speciesId),
+    [plant?.speciesId],
+    null,
+  );
+
+  if (plant === undefined) {
+    return <p className="muted">Loading…</p>;
+  }
+  if (plant === null) {
+    return (
+      <EmptyState
+        message="Plant not found."
+        detail="It may have been deleted on this device."
+        action={{ label: "Back to plants", onClick: () => navigate("/plants") }}
+      />
+    );
+  }
+
+  return (
+    <>
+      <h2 className="screen-title">{plantTitle(plant, species)}</h2>
+      {plant.location !== undefined ? (
+        <p className="muted">Location: {plant.location}</p>
+      ) : null}
+      <EditDeleteSection plant={plant} species={species} />
+      <PlanSection plant={plant} species={species} />
+      <InfoSection plant={plant} species={species} />
+      <AdjustPlanControl plant={plant} />
+      <HistorySection plantId={plant.id} />
+    </>
+  );
+}

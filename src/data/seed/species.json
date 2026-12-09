@@ -1,0 +1,850 @@
+[
+  {
+    "id": "monstera-deliciosa",
+    "commonName": "Monstera",
+    "botanicalName": "Monstera deliciosa",
+    "aliases": ["swiss cheese plant", "split leaf philodendron"],
+    "careBaseline": {
+      "wateringIntervalDays": 7,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 540,
+      "humidityCare": "none",
+      "lightLevel": "bright",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 29,
+      "waterNote": "Water thoroughly when the top 3-5 cm of soil dries out."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "monstera-adansonii",
+    "commonName": "Swiss Cheese Vine",
+    "botanicalName": "Monstera adansonii",
+    "aliases": ["five holes plant"],
+    "careBaseline": {
+      "wateringIntervalDays": 5,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 540,
+      "humidityCare": "occasionalMist",
+      "lightLevel": "bright",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 27,
+      "waterNote": "Keep lightly moist; do not let it sit in water."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "epipremnum-aureum",
+    "commonName": "Pothos",
+    "botanicalName": "Epipremnum aureum",
+    "aliases": ["devil's ivy", "golden pothos"],
+    "careBaseline": {
+      "wateringIntervalDays": 7,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 540,
+      "humidityCare": "none",
+      "lightLevel": "medium",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 30,
+      "waterNote": "Water when the top few centimetres of soil are dry."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "dracaena-trifasciata",
+    "commonName": "Snake Plant",
+    "botanicalName": "Dracaena trifasciata",
+    "aliases": ["mother-in-law's tongue", "sansevieria"],
+    "careBaseline": {
+      "wateringIntervalDays": 21,
+      "fertilizingIntervalDays": 60,
+      "repottingIntervalDays": 730,
+      "humidityCare": "none",
+      "lightLevel": "low",
+      "temperatureMinC": 16,
+      "temperatureMaxC": 30,
+      "waterNote": "Drought-tolerant; water sparingly, keep dry between waterings."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "zamioculcas-zamiifolia",
+    "commonName": "ZZ Plant",
+    "botanicalName": "Zamioculcas zamiifolia",
+    "aliases": ["zanzibar gem"],
+    "careBaseline": {
+      "wateringIntervalDays": 14,
+      "fertilizingIntervalDays": 60,
+      "repottingIntervalDays": 730,
+      "humidityCare": "none",
+      "lightLevel": "low",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 30,
+      "waterNote": "Rhizomes store water; let soil dry fully between waterings."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "spathiphyllum",
+    "commonName": "Peace Lily",
+    "botanicalName": "Spathiphyllum wallisii",
+    "aliases": ["white sails"],
+    "careBaseline": {
+      "wateringIntervalDays": 5,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 540,
+      "humidityCare": "occasionalMist",
+      "lightLevel": "medium",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 27,
+      "waterNote": "Keep evenly moist; drooping leaves mean water now."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "philodendron-hederaceum",
+    "commonName": "Heartleaf Philodendron",
+    "botanicalName": "Philodendron hederaceum",
+    "aliases": ["sweetheart plant"],
+    "careBaseline": {
+      "wateringIntervalDays": 7,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 540,
+      "humidityCare": "none",
+      "lightLevel": "medium",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 28,
+      "waterNote": "Water when the top 2-3 cm of soil feels dry."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "ficus-lyrata",
+    "commonName": "Fiddle Leaf Fig",
+    "botanicalName": "Ficus lyrata",
+    "aliases": ["fiddle fig"],
+    "careBaseline": {
+      "wateringIntervalDays": 7,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 540,
+      "humidityCare": "none",
+      "lightLevel": "brightDirect",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 30,
+      "waterNote": "Water deeply, then let the top layer dry; dislikes soggy roots."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "ficus-elastica",
+    "commonName": "Rubber Plant",
+    "botanicalName": "Ficus elastica",
+    "aliases": ["rubber tree", "rubber fig"],
+    "careBaseline": {
+      "wateringIntervalDays": 10,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 540,
+      "humidityCare": "occasionalMist",
+      "lightLevel": "bright",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 29,
+      "waterNote": "Water when the top few centimetres dry; wipe leaves."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "chlorophytum-comosum",
+    "commonName": "Spider Plant",
+    "botanicalName": "Chlorophytum comosum",
+    "aliases": ["airplane plant", "ribbon plant"],
+    "careBaseline": {
+      "wateringIntervalDays": 7,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 730,
+      "humidityCare": "none",
+      "lightLevel": "medium",
+      "temperatureMinC": 15,
+      "temperatureMaxC": 28,
+      "waterNote": "Keep lightly moist; uses fluoridated-water-sensitive tips."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "nephrolepis-exaltata",
+    "commonName": "Boston Fern",
+    "botanicalName": "Nephrolepis exaltata",
+    "aliases": ["sword fern"],
+    "careBaseline": {
+      "wateringIntervalDays": 4,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 540,
+      "humidityCare": "occasionalMist",
+      "lightLevel": "medium",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 24,
+      "waterNote": "Keep consistently moist; never let it dry out."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "calathea-orbifolia",
+    "commonName": "Calathea",
+    "botanicalName": "Goeppertia orbifolia",
+    "aliases": ["prayer plant family", "round leaf calathea"],
+    "careBaseline": {
+      "wateringIntervalDays": 5,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 540,
+      "humidityCare": "pebble_tray",
+      "lightLevel": "medium",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 24,
+      "waterNote": "Use lukewarm, filtered water; keep evenly moist."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "codiaeum-variegatum",
+    "commonName": "Croton",
+    "botanicalName": "Codiaeum variegatum",
+    "aliases": ["garden croton"],
+    "careBaseline": {
+      "wateringIntervalDays": 7,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 540,
+      "humidityCare": "occasionalMist",
+      "lightLevel": "brightDirect",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 27,
+      "waterNote": "Water when the top centimetre dries; keep humidity up."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "dracaena-fragrans",
+    "commonName": "Corn Plant",
+    "botanicalName": "Dracaena fragrans",
+    "aliases": ["mass cane"],
+    "careBaseline": {
+      "wateringIntervalDays": 10,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 730,
+      "humidityCare": "none",
+      "lightLevel": "medium",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 27,
+      "waterNote": "Water when the top few centimetres dry; avoid fluoride."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "dracaena-marginata",
+    "commonName": "Dragon Tree",
+    "botanicalName": "Dracaena marginata",
+    "aliases": ["madagascar dragon tree"],
+    "careBaseline": {
+      "wateringIntervalDays": 14,
+      "fertilizingIntervalDays": 60,
+      "repottingIntervalDays": 730,
+      "humidityCare": "none",
+      "lightLevel": "bright",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 28,
+      "waterNote": "Let soil dry down half the pot between waterings."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "aglaonema-modestum",
+    "commonName": "Chinese Evergreen",
+    "botanicalName": "Aglaonema modestum",
+    "aliases": ["aglaonema"],
+    "careBaseline": {
+      "wateringIntervalDays": 10,
+      "fertilizingIntervalDays": 60,
+      "repottingIntervalDays": 730,
+      "humidityCare": "occasionalMist",
+      "lightLevel": "low",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 28,
+      "waterNote": "Water when the top few centimetres dry."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "schefflera-actinophylla",
+    "commonName": "Umbrella Tree",
+    "botanicalName": "Schefflera actinophylla",
+    "aliases": ["octopus tree", "umbrella plant"],
+    "careBaseline": {
+      "wateringIntervalDays": 10,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 730,
+      "humidityCare": "none",
+      "lightLevel": "bright",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 27,
+      "waterNote": "Water thoroughly, then let the top soil dry."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "yucca-elephantipes",
+    "commonName": "Yucca",
+    "botanicalName": "Yucca gigantea",
+    "aliases": ["spineless yucca"],
+    "careBaseline": {
+      "wateringIntervalDays": 14,
+      "fertilizingIntervalDays": 60,
+      "repottingIntervalDays": 730,
+      "humidityCare": "none",
+      "lightLevel": "brightDirect",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 30,
+      "waterNote": "Water sparingly; it stores water in the trunk."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "crassula-ovata",
+    "commonName": "Jade Plant",
+    "botanicalName": "Crassula ovata",
+    "aliases": ["money plant", "friendship tree"],
+    "careBaseline": {
+      "wateringIntervalDays": 14,
+      "fertilizingIntervalDays": 60,
+      "repottingIntervalDays": 540,
+      "humidityCare": "none",
+      "lightLevel": "brightDirect",
+      "temperatureMinC": 15,
+      "temperatureMaxC": 28,
+      "waterNote": "Let soil dry out completely between waterings."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "aloe-vera",
+    "commonName": "Aloe Vera",
+    "botanicalName": "Aloe barbadensis",
+    "aliases": ["medicinal aloe"],
+    "careBaseline": {
+      "wateringIntervalDays": 21,
+      "fertilizingIntervalDays": 90,
+      "repottingIntervalDays": 540,
+      "humidityCare": "none",
+      "lightLevel": "brightDirect",
+      "temperatureMinC": 13,
+      "temperatureMaxC": 32,
+      "waterNote": "Soak and dry fully; water even less in winter."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "haworthia-fasciata",
+    "commonName": "Zebra Haworthia",
+    "botanicalName": "Haworthiopsis attenuata",
+    "aliases": ["zebra plant", "aloe haworthia"],
+    "careBaseline": {
+      "wateringIntervalDays": 14,
+      "fertilizingIntervalDays": 90,
+      "repottingIntervalDays": 730,
+      "humidityCare": "none",
+      "lightLevel": "bright",
+      "temperatureMinC": 15,
+      "temperatureMaxC": 30,
+      "waterNote": "Water when soil is fully dry; avoid the rosette centre."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "echeveria-elegans",
+    "commonName": "Mexican Snowball",
+    "botanicalName": "Echeveria elegans",
+    "aliases": ["echeveria", "hens and chicks"],
+    "careBaseline": {
+      "wateringIntervalDays": 14,
+      "fertilizingIntervalDays": 90,
+      "repottingIntervalDays": 540,
+      "humidityCare": "none",
+      "lightLevel": "brightDirect",
+      "temperatureMinC": 15,
+      "temperatureMaxC": 30,
+      "waterNote": "Water the soil directly; keep leaves dry to avoid rot."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "sedum-morganianum",
+    "commonName": "Burro's Tail",
+    "botanicalName": "Sedum morganianum",
+    "aliases": ["donkey tail", "lamb's tail"],
+    "careBaseline": {
+      "wateringIntervalDays": 14,
+      "fertilizingIntervalDays": 90,
+      "repottingIntervalDays": 540,
+      "humidityCare": "none",
+      "lightLevel": "brightDirect",
+      "temperatureMinC": 15,
+      "temperatureMaxC": 30,
+      "waterNote": "Water sparingly when soil is bone dry; handle gently."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "senecio-rowleyanus",
+    "commonName": "String of Pearls",
+    "botanicalName": "Curio rowleyanus",
+    "aliases": ["string of beads"],
+    "careBaseline": {
+      "wateringIntervalDays": 14,
+      "fertilizingIntervalDays": 60,
+      "repottingIntervalDays": 540,
+      "humidityCare": "none",
+      "lightLevel": "bright",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 28,
+      "waterNote": "Water when pearls start to wrinkle; avoid overwatering."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "peperomia-obtusifolia",
+    "commonName": "Baby Rubber Plant",
+    "botanicalName": "Peperomia obtusifolia",
+    "aliases": ["peperomia", "american baby rubber plant"],
+    "careBaseline": {
+      "wateringIntervalDays": 7,
+      "fertilizingIntervalDays": 60,
+      "repottingIntervalDays": 540,
+      "humidityCare": "none",
+      "lightLevel": "medium",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 27,
+      "waterNote": "Let the top soil dry; thick leaves store water."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "pilea-peperomioides",
+    "commonName": "Chinese Money Plant",
+    "botanicalName": "Pilea peperomioides",
+    "aliases": ["pancake plant", "missionary plant"],
+    "careBaseline": {
+      "wateringIntervalDays": 7,
+      "fertilizingIntervalDays": 60,
+      "repottingIntervalDays": 540,
+      "humidityCare": "none",
+      "lightLevel": "bright",
+      "temperatureMinC": 15,
+      "temperatureMaxC": 27,
+      "waterNote": "Water when the top few centimetres dry; rotate for even growth."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "begonia-rex",
+    "commonName": "Rex Begonia",
+    "botanicalName": "Begonia rex-cultorum",
+    "aliases": ["painted leaf begonia"],
+    "careBaseline": {
+      "wateringIntervalDays": 5,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 540,
+      "humidityCare": "pebble_tray",
+      "lightLevel": "medium",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 24,
+      "waterNote": "Keep lightly moist; water at the edge, never the crown."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "saintpaulia-ionantha",
+    "commonName": "African Violet",
+    "botanicalName": "Streptocarpus ionanthus",
+    "aliases": ["saintpaulia", "violet"],
+    "careBaseline": {
+      "wateringIntervalDays": 7,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 540,
+      "humidityCare": "pebble_tray",
+      "lightLevel": "bright",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 24,
+      "waterNote": "Water from below with room-temperature water; keep leaves dry."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "phalaenopsis",
+    "commonName": "Moth Orchid",
+    "botanicalName": "Phalaenopsis amabilis",
+    "aliases": ["phalaenopsis orchid", "butterfly orchid"],
+    "careBaseline": {
+      "wateringIntervalDays": 7,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 730,
+      "humidityCare": "pebble_tray",
+      "lightLevel": "bright",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 28,
+      "waterNote": "Water roots after bark dries; never let it stand in water."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "anthurium-andraeanum",
+    "commonName": "Flamingo Flower",
+    "botanicalName": "Anthurium andraeanum",
+    "aliases": ["laceleaf", "tail flower"],
+    "careBaseline": {
+      "wateringIntervalDays": 7,
+      "fertilizingIntervalDays": 60,
+      "repottingIntervalDays": 540,
+      "humidityCare": "pebble_tray",
+      "lightLevel": "bright",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 28,
+      "waterNote": "Keep lightly moist but airy; humidity keeps blooms coming."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "guzmania",
+    "commonName": "Guzmania Bromeliad",
+    "botanicalName": "Guzmania lingulata",
+    "aliases": ["scarlet star"],
+    "careBaseline": {
+      "wateringIntervalDays": 7,
+      "fertilizingIntervalDays": 60,
+      "repottingIntervalDays": 730,
+      "humidityCare": "occasionalMist",
+      "lightLevel": "bright",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 24,
+      "waterNote": "Keep the central tank topped up; flush it occasionally."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "tillandsia-ionantha",
+    "commonName": "Air Plant",
+    "botanicalName": "Tillandsia ionantha",
+    "aliases": ["blushing air plant", "tillandsia"],
+    "careBaseline": {
+      "wateringIntervalDays": 7,
+      "fertilizingIntervalDays": 60,
+      "humidityCare": "none",
+      "lightLevel": "bright",
+      "temperatureMinC": 10,
+      "temperatureMaxC": 32,
+      "waterNote": "Soak 20-30 minutes weekly; shake off excess water and dry upside down."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "opuntia-microdasys",
+    "commonName": "Bunny Ears Cactus",
+    "botanicalName": "Opuntia microdasys",
+    "aliases": ["polka dot cactus", "angel's wings"],
+    "careBaseline": {
+      "wateringIntervalDays": 21,
+      "fertilizingIntervalDays": 90,
+      "repottingIntervalDays": 730,
+      "humidityCare": "none",
+      "lightLevel": "brightDirect",
+      "temperatureMinC": 15,
+      "temperatureMaxC": 32,
+      "waterNote": "Water deeply then dry fully; nearly no water in winter."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "echinocactus-grusonii",
+    "commonName": "Golden Barrel Cactus",
+    "botanicalName": "Echinocactus grusonii",
+    "aliases": ["mother-in-law's cushion", "barrel cactus"],
+    "careBaseline": {
+      "wateringIntervalDays": 30,
+      "fertilizingIntervalDays": 90,
+      "repottingIntervalDays": 730,
+      "humidityCare": "none",
+      "lightLevel": "brightDirect",
+      "temperatureMinC": 10,
+      "temperatureMaxC": 32,
+      "waterNote": "Water sparingly only when soil is fully dry."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "dracaena-angolensis",
+    "commonName": "Cylindrical Snake Plant",
+    "botanicalName": "Dracaena angolensis",
+    "aliases": ["sansevieria cylindrica", "spear sansevieria"],
+    "careBaseline": {
+      "wateringIntervalDays": 21,
+      "fertilizingIntervalDays": 60,
+      "repottingIntervalDays": 730,
+      "humidityCare": "none",
+      "lightLevel": "low",
+      "temperatureMinC": 16,
+      "temperatureMaxC": 30,
+      "waterNote": "Water sparingly; very drought-tolerant."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "dieffenbachia-seguine",
+    "commonName": "Dumb Cane",
+    "botanicalName": "Dieffenbachia seguine",
+    "aliases": ["dieffenbachia", "leopard lily"],
+    "careBaseline": {
+      "wateringIntervalDays": 7,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 540,
+      "humidityCare": "occasionalMist",
+      "lightLevel": "medium",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 27,
+      "waterNote": "Water when the top centimetre dries; keep evenly moist."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "syngonium-podophyllum",
+    "commonName": "Arrowhead Plant",
+    "botanicalName": "Syngonium podophyllum",
+    "aliases": ["arrowhead vine", "goosefoot"],
+    "careBaseline": {
+      "wateringIntervalDays": 5,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 540,
+      "humidityCare": "occasionalMist",
+      "lightLevel": "medium",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 27,
+      "waterNote": "Keep moderately moist; reduce in winter."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "tradescantia-zebrina",
+    "commonName": "Wandering Dude",
+    "botanicalName": "Tradescantia zebrina",
+    "aliases": ["wandering jew", "inch plant"],
+    "careBaseline": {
+      "wateringIntervalDays": 5,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 540,
+      "humidityCare": "occasionalMist",
+      "lightLevel": "bright",
+      "temperatureMinC": 16,
+      "temperatureMaxC": 27,
+      "waterNote": "Keep evenly moist; pinches back easily."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "aspidistra-elatior",
+    "commonName": "Cast Iron Plant",
+    "botanicalName": "Aspidistra elatior",
+    "aliases": ["parlour aspidistra"],
+    "careBaseline": {
+      "wateringIntervalDays": 14,
+      "fertilizingIntervalDays": 90,
+      "repottingIntervalDays": 730,
+      "humidityCare": "none",
+      "lightLevel": "low",
+      "temperatureMinC": 10,
+      "temperatureMaxC": 28,
+      "waterNote": "Water when soil dries; tolerates neglect well."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "fittonia-albivenis",
+    "commonName": "Nerve Plant",
+    "botanicalName": "Fittonia albivenis",
+    "aliases": ["mosaic plant", "painted net leaf"],
+    "careBaseline": {
+      "wateringIntervalDays": 3,
+      "fertilizingIntervalDays": 60,
+      "repottingIntervalDays": 540,
+      "humidityCare": "pebble_tray",
+      "lightLevel": "medium",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 24,
+      "waterNote": "Keep constantly slightly moist; faints dramatically when dry."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "platycerium-bifurcatum",
+    "commonName": "Staghorn Fern",
+    "botanicalName": "Platycerium bifurcatum",
+    "aliases": ["elkhorn fern"],
+    "careBaseline": {
+      "wateringIntervalDays": 5,
+      "fertilizingIntervalDays": 30,
+      "humidityCare": "occasionalMist",
+      "lightLevel": "bright",
+      "temperatureMinC": 15,
+      "temperatureMaxC": 28,
+      "waterNote": "Soak mount fully then drain; let it dry slightly between waterings."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "howea-forsteriana",
+    "commonName": "Kentia Palm",
+    "botanicalName": "Howea forsteriana",
+    "aliases": ["thatch palm"],
+    "careBaseline": {
+      "wateringIntervalDays": 10,
+      "fertilizingIntervalDays": 60,
+      "repottingIntervalDays": 730,
+      "humidityCare": "occasionalMist",
+      "lightLevel": "medium",
+      "temperatureMinC": 16,
+      "temperatureMaxC": 27,
+      "waterNote": "Water when the top few centimetres dry; sensitive to fluoride."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "dypsis-lutescens",
+    "commonName": "Areca Palm",
+    "botanicalName": "Dypsis lutescens",
+    "aliases": ["butterfly palm", "golden cane palm"],
+    "careBaseline": {
+      "wateringIntervalDays": 7,
+      "fertilizingIntervalDays": 60,
+      "repottingIntervalDays": 540,
+      "humidityCare": "pebble_tray",
+      "lightLevel": "bright",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 28,
+      "waterNote": "Keep lightly moist in growing season; drain well."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "chamaedorea-elegans",
+    "commonName": "Parlour Palm",
+    "botanicalName": "Chamaedorea elegans",
+    "aliases": ["neanthe bella palm", "good luck palm"],
+    "careBaseline": {
+      "wateringIntervalDays": 7,
+      "fertilizingIntervalDays": 60,
+      "repottingIntervalDays": 730,
+      "humidityCare": "occasionalMist",
+      "lightLevel": "low",
+      "temperatureMinC": 16,
+      "temperatureMaxC": 27,
+      "waterNote": "Water when the top centimetre dries; tolerates low light."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "radermachera-sinica",
+    "commonName": "China Doll",
+    "botanicalName": "Radermachera sinica",
+    "aliases": ["emerald tree", "serpent tree"],
+    "careBaseline": {
+      "wateringIntervalDays": 7,
+      "fertilizingIntervalDays": 60,
+      "repottingIntervalDays": 540,
+      "humidityCare": "occasionalMist",
+      "lightLevel": "bright",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 26,
+      "waterNote": "Keep evenly moist; dislikes big swings."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "maranta-leuconeura",
+    "commonName": "Prayer Plant",
+    "botanicalName": "Maranta leuconeura",
+    "aliases": ["rabbit tracks", "kerchoveana"],
+    "careBaseline": {
+      "wateringIntervalDays": 5,
+      "fertilizingIntervalDays": 60,
+      "repottingIntervalDays": 540,
+      "humidityCare": "pebble_tray",
+      "lightLevel": "medium",
+      "temperatureMinC": 18,
+      "temperatureMaxC": 24,
+      "waterNote": "Keep lightly moist with warm, filtered water."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "pachira-aquatica",
+    "commonName": "Money Tree",
+    "botanicalName": "Pachira aquatica",
+    "aliases": ["guiana chestnut", "malabar chestnut"],
+    "careBaseline": {
+      "wateringIntervalDays": 7,
+      "fertilizingIntervalDays": 60,
+      "repottingIntervalDays": 540,
+      "humidityCare": "none",
+      "lightLevel": "medium",
+      "temperatureMinC": 16,
+      "temperatureMaxC": 28,
+      "waterNote": "Water thoroughly when soil dries; braid tolerates dry spells."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "cyperus-alternifolius",
+    "commonName": "Umbrella Palm",
+    "botanicalName": "Cyperus alternifolius",
+    "aliases": ["umbrella sedge", "umbrella papyrus"],
+    "careBaseline": {
+      "wateringIntervalDays": 3,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 540,
+      "humidityCare": "none",
+      "lightLevel": "bright",
+      "temperatureMinC": 16,
+      "temperatureMaxC": 30,
+      "waterNote": "Keep the pot standing in water — it drinks constantly."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "hibiscus-rosa-sinensis",
+    "commonName": "Hibiscus",
+    "botanicalName": "Hibiscus rosa-sinensis",
+    "aliases": ["chinese hibiscus", "shoe flower"],
+    "careBaseline": {
+      "wateringIntervalDays": 4,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 540,
+      "humidityCare": "occasionalMist",
+      "lightLevel": "brightDirect",
+      "temperatureMinC": 16,
+      "temperatureMaxC": 32,
+      "waterNote": "Keep moist; flowers drop when it dries out."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  },
+  {
+    "id": "pelargonium-zonale",
+    "commonName": "Zonal Geranium",
+    "botanicalName": "Pelargonium zonale",
+    "aliases": ["geranium", "horseshoe geranium"],
+    "careBaseline": {
+      "wateringIntervalDays": 7,
+      "fertilizingIntervalDays": 30,
+      "repottingIntervalDays": 540,
+      "humidityCare": "none",
+      "lightLevel": "brightDirect",
+      "temperatureMinC": 13,
+      "temperatureMaxC": 28,
+      "waterNote": "Let the top soil dry between waterings; water below leaves."
+    },
+    "sourceNote": "Care baseline compiled from public horticultural sources (brunq bundled catalog)."
+  }
+]

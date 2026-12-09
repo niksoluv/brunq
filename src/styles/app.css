@@ -1,0 +1,204 @@
+/* App-level layout styles. Design tokens live in tokens.css. */
+#root {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.layout-header {
+  background: var(--c-primary);
+  color: #fff;
+  padding: var(--space-3) var(--space-4);
+}
+
+.layout-header h1 {
+  font-size: 1.15rem;
+  margin: 0 0 var(--space-2);
+}
+
+.layout-nav {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.layout-nav a,
+.layout-nav button {
+  color: #fff;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: var(--radius-sm);
+  padding: 4px 10px;
+  cursor: pointer;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.layout-main {
+  flex: 1;
+  width: 100%;
+  max-width: 860px;
+  margin: 0 auto;
+  padding: var(--space-4);
+}
+
+.screen-title {
+  font-size: 1.25rem;
+  margin: var(--space-2) 0 var(--space-4);
+}
+
+.group-heading {
+  font-size: 0.95rem;
+  margin: var(--space-5) 0 var(--space-2);
+  color: var(--c-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.task-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.task-row .grow {
+  flex: 1;
+}
+
+.row-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.search-results {
+  list-style: none;
+  margin: var(--space-2) 0;
+  padding: 0;
+}
+
+.search-results li {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.search-results li:hover {
+  background: var(--c-surface-alt);
+}
+
+.search-results li[aria-selected="true"] {
+  background: var(--c-primary-soft);
+}
+
+.form-grid {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 480px;
+}
+
+.banner {
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+  margin-bottom: var(--space-3);
+  border: 1px solid var(--c-border);
+}
+
+.banner-error {
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+  border-color: var(--c-danger);
+}
+
+.banner-warning {
+  background: var(--c-warn-soft);
+  color: var(--c-warn);
+}
+
+.banner-info {
+  background: var(--c-info-soft);
+  color: var(--c-info);
+}
+
+.plant-card-title {
+  font-size: 1.05rem;
+  margin: 0;
+}
+
+.dialog-scrim {
+  position: fixed;
+  inset: 0;
+  background: rgba(10, 15, 10, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  z-index: 10;
+}
+
+.dialog {
+  background: var(--c-surface);
+  color: var(--c-text);
+  border-radius: var(--radius);
+  padding: var(--space-5);
+  max-width: 420px;
+  width: 100%;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.history-item {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--c-border);
+}
+
+.history-item:last-child {
+  border-bottom: none;
+}
+
+.attribution {
+  font-size: 0.8rem;
+  color: var(--c-text-muted);
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--c-border);
+}
+
+.setting-row:last-child {
+  border-bottom: none;
+}
+
+/* Checkboxes keep their native size despite the global input styling. */
+input[type="checkbox"] {
+  width: auto;
+}
+
+/* Responsive sweep (FR-017): usable portrait phones through desktops. */
+@media (max-width: 640px) {
+  .layout-header {
+    padding: var(--space-2) var(--space-3);
+  }
+  .layout-main {
+    padding: var(--space-3);
+  }
+  .task-row {
+    flex-wrap: wrap;
+  }
+  .form-grid {
+    max-width: none;
+  }
+}

@@ -1,0 +1,170 @@
+/**
+ * Pure scheduling rules — the single source of scheduling truth
+ * (contracts/domain-api.md). No I/O, no Dexie, no React imports; this
+ * module is the TDD target (tests/unit/schedule.test.ts, written first).
+ *
+ * Recurrence rule of the whole app: nextDue = (lastCompletedAt ?? addedAt)
+ * + intervalDays, in local calendar days. One constant interval per
+ * activity — no automatic seasonal adjustment (spec Clarifications Q1).
+ */
+import { addDays, format, parseISO } from "date-fns";
+import type {
+  ActivityState,
+  ActivityType,
+  Adjustment,
+  DueState,
+  HumidityCare,
+  ISODate,
+  SpeciesBaseline,
+} from "./types";
+
+export type {
+  ActivityState,
+  ActivityType,
+  Adjustment,
+  DueState,
+  HumidityCare,
+  ISODate,
+  SpeciesBaseline,
+} from "./types";
+
+/** Interval (in days) of the humidity activity when the baseline opts into
+ *  it via occasionalMist or pebble_tray (domain contract §1). */
+const HUMIDITY_INTERVAL_DAYS = 7;
+
+/** ISO dates compare lexicographically as strings — YYYY-MM-DD is
+ *  order-safe without any Date arithmetic (domain contract §4). */
+
+export function nextDueAt(anchor: ISODate, intervalDays: number): ISODate {
+  if (!Number.isInteger(intervalDays) || intervalDays < 1) {
+    throw new Error(`intervalDays must be a positive integer, got ${intervalDays}`);
+  }
+  // parseISO + addDays keeps local calendar-day arithmetic DST-safe.
+  return format(addDays(parseISO(anchor), intervalDays), "yyyy-MM-dd");
+}
+
+export function anchorOf(
+  state: Pick<ActivityState, "lastCompletedAt">,
+  addedAt: ISODate,
+): ISODate {
+  return state.lastCompletedAt ?? addedAt;
+}
+
+export function dueState(state: ActivityState, today: ISODate): DueState {
+  if (state.nextDueAt < today) return "overdue";
+  if (state.nextDueAt === today) return "due_today";
+  return "upcoming";
+}
+
+/**
+ * Derives the initial care plan for a plant:
+ * - watering is always present (FR-003);
+ * - fertilizing/repotting appear when the baseline provides an interval;
+ * - humidityCare occasionalMist/pebble_tray yields a fixed 7-day activity,
+ *   "none" yields nothing — unless a manual adjustment names it (the
+ *   adjustment is then honored even for otherwise-unlisted types).
+ * Adjustments override the baseline interval per activity type.
+ */
+export function createCarePlan(
+  baseline: SpeciesBaseline,
+  adjustments: Adjustment[],
+  addedAt: ISODate,
+): ActivityState[] {
+  const override = new Map<ActivityType, number>(
+    adjustments.map((a) => [a.type, a.intervalDays]),
+  );
+
+  const baselineActivities: { type: ActivityType; intervalDays: number }[] = [
+    { type: "watering", intervalDays: baseline.wateringIntervalDays },
+  ];
+  if (baseline.fertilizingIntervalDays !== undefined) {
+    baselineActivities.push({
+      type: "fertilizing",
+      intervalDays: baseline.fertilizingIntervalDays,
+    });
+  }
+  if (baseline.repottingIntervalDays !== undefined) {
+    baselineActivities.push({
+      type: "repotting",
+      intervalDays: baseline.repottingIntervalDays,
+    });
+  }
+  const humidity: HumidityCare = baseline.humidityCare ?? "none";
+  if (humidity !== "none") {
+    baselineActivities.push({ type: "humidity", intervalDays: HUMIDITY_INTERVAL_DAYS });
+  }
+
+  const result: ActivityState[] = [];
+  const handled = new Set<ActivityType>();
+  for (const { type, intervalDays } of baselineActivities) {
+    const effective = override.get(type) ?? intervalDays;
+    if (effective >= 1) {
+      result.push(newActivityState(type, effective, addedAt));
+    }
+    handled.add(type);
+  }
+  // Manual adjustments for otherwise-unlisted activity types are honored.
+  for (const [type, intervalDays] of override) {
+    if (!handled.has(type) && intervalDays >= 1) {
+      result.push(newActivityState(type, intervalDays, addedAt));
+    }
+  }
+  return result;
+}
+
+/** Completing re-anchors the schedule on the *actual* completion date
+ *  (FR-006, early-completion edge case). Purity: the module never reads the
+ *  wall clock; callers validate completedAt ≤ today and create the history
+ *  entry (CareLogEntry) in the same transaction. */
+export function completeActivity(
+  state: ActivityState,
+  completedAt: ISODate,
+): ActivityState {
+  return {
+    ...state,
+    lastCompletedAt: completedAt,
+    nextDueAt: nextDueAt(completedAt, state.intervalDays),
+  };
+}
+
+/**
+ * Interval adjustments (FR-011) affect only future occurrences: the new
+ * nextDue is recomputed from the same anchor, and history is untouched.
+ * Shortening may make the next due past-dated — that is honest overdue.
+ *
+ * Contract refinement over contracts/domain-api.md §6: `addedAt` is passed
+ * explicitly because the anchor rule needs it when no completion exists.
+ */
+export function adjustActivity(
+  state: ActivityState,
+  newIntervalDays: number,
+  addedAt: ISODate,
+): ActivityState {
+  if (!Number.isInteger(newIntervalDays) || newIntervalDays < 1) {
+    throw new Error(`newIntervalDays must be a positive integer, got ${newIntervalDays}`);
+  }
+  const anchor = anchorOf(state, addedAt);
+  return {
+    ...state,
+    intervalDays: newIntervalDays,
+    nextDueAt: nextDueAt(anchor, newIntervalDays),
+  };
+}
+
+/** Today as a local ISO calendar date — the only wall-clock touchpoint. */
+export function todayISO(): ISODate {
+  return format(new Date(), "yyyy-MM-dd");
+}
+
+function newActivityState(
+  type: ActivityType,
+  intervalDays: number,
+  addedAt: ISODate,
+): ActivityState {
+  return {
+    type,
+    intervalDays,
+    lastCompletedAt: null,
+    nextDueAt: nextDueAt(addedAt, intervalDays),
+  };
+}

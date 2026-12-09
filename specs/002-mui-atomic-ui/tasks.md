@@ -60,25 +60,25 @@ description: "Task list for feature implementation"
 
 ### Tests for User Story 1 (write FIRST, ensure they FAIL) ⚠️
 
-- [ ] T008 [P] [US1] Failing suite `tests/design/Button.test.tsx` per data-model.md catalog row (`Button`): variants primary/danger/default, `type="submit"`, keyboard press (FR-009)
-- [ ] T009 [P] [US1] Failing suite `tests/design/TextField.test.tsx` per catalog row (`TextField`): label binding, controlled value, maxLength, placeholder
-- [ ] T010 [P] [US1] Failing suite `tests/design/Checkbox.test.tsx` per catalog row (`Checkbox`): controlled checked, disabled, onChange
-- [ ] T011 [P] [US1] Failing suite `tests/design/Typography.test.tsx` per catalog row (`Typography`): variants screenTitle/groupHeading/cardTitle/muted/attribution
-- [ ] T012 [P] [US1] Failing suite `tests/design/Banner.test.tsx` per catalog row (`Banner`) + contract Rule 7: kinds error/warning/info, visible role semantics, children incl. action button
-- [ ] T013 [P] [US1] Failing suite `tests/design/ConfirmDialog.test.tsx` per catalog row (`ConfirmDialog`) + FR-007: portal presence (research §R7), blocking confirm, cancel leaves data unchanged, custom confirm/cancel labels
-- [ ] T014 [P] [US1] Failing suite `tests/design/EmptyState.test.tsx` per catalog row (`EmptyState`): message, optional detail, optional action
-- [ ] T015 [P] [US1] Failing suite `tests/design/StatusPill.test.tsx` per catalog row (`StatusPill`): states overdue/due_today/upcoming → v1 labels and tones
-- [ ] T016 [P] [US1] Failing suite `tests/design/DeviceNotice.test.tsx` per catalog row (`DeviceNotice`): shows first-run, dismiss persists per-browser flag (`brunq.device-notice.v1`), no storage → shows (principle V: storage warning stays visible)
-- [ ] T017 [P] [US1] Failing suite `tests/design/Layout.test.tsx` per catalog row (`Layout`) + FR-012: four nav items, `aria-current` on active nav, children render, ErrorBoundary fallback preserved
+- [x] T008 [P] [US1] Failing suite `tests/design/Button.test.tsx` per data-model.md catalog row (`Button`): variants primary/danger/default, `type="submit"`, keyboard press (FR-009) ✓ RED→GREEN
+- [x] T009 [P] [US1] Failing suite `tests/design/TextField.test.tsx` per catalog row (`TextField`): label binding, controlled value, maxLength, placeholder ✓ RED→GREEN (controlled via React state)
+- [x] T010 [P] [US1] Failing suite `tests/design/Checkbox.test.tsx` per catalog row (`Checkbox`): controlled checked, disabled, onChange ✓ RED→GREEN (disabled asserted natively; userEvent correctly refuses disabled pointers)
+- [x] T011 [P] [US1] Failing suite `tests/design/Typography.test.tsx` per catalog row (`Typography`): variants screenTitle/groupHeading/cardTitle/muted/attribution ✓ RED→GREEN
+- [x] T012 [P] [US1] Failing suite `tests/design/Banner.test.tsx` per catalog row (`Banner`) + contract Rule 7: kinds error/warning/info, visible role semantics, children incl. action button ✓ RED→GREEN (v1 `role="status"` preserved)
+- [x] T013 [P] [US1] Failing suite `tests/design/ConfirmDialog.test.tsx` per catalog row (`ConfirmDialog`) + FR-007: portal presence (research §R7), blocking confirm, cancel leaves data unchanged, custom confirm/cancel labels ✓ RED→GREEN (v1 `data-testid="confirm-dialog"` preserved)
+- [x] T014 [P] [US1] Failing suite `tests/design/EmptyState.test.tsx` per catalog row (`EmptyState`): message, optional detail, optional action ✓ RED→GREEN
+- [x] T015 [P] [US1] Failing suite `tests/design/StatusPill.test.tsx` per catalog row (`StatusPill`): states overdue/due_today/upcoming → v1 labels and tones ✓ RED→GREEN (presentational per C2: label prop + `data-status` hook)
+- [x] T016 [P] [US1] Failing suite `tests/design/DeviceNotice.test.tsx` per catalog row (`DeviceNotice`): shows first-run, dismiss persists per-browser flag (`brunq.device-notice.v1`), no storage → shows (principle V: storage warning stays visible) ✓ RED→GREEN
+- [x] T017 [P] [US1] Failing suite `tests/design/Layout.test.tsx` per catalog row (`Layout`) + FR-012: four nav items, `aria-current` on active nav, children render, ErrorBoundary fallback preserved ✓ RED→GREEN (covers the design ErrorBoundary per C1)
 
 ### Implementation for User Story 1
 
-- [ ] T018 [P] [US1] Implement atoms `Button`, `TextField`, `Checkbox`, `Typography` per catalog rows in `src/design/atoms/` (wrapper shape per contract Rule 3); make T008–T011 green
-- [ ] T019 [P] [US1] Implement molecules `Banner`, `ConfirmDialog`, `EmptyState`, `StatusPill`, `DeviceNotice` per catalog rows in `src/design/molecules/`; make T012–T016 green
-- [ ] T020 [US1] Implement organism `Layout` in `src/design/organisms/Layout.tsx` (app bar + bottom navigation + existing `ErrorBoundary` wrapping preserved), re-export `Layout` and all new components via `src/design/index.ts` (contract Rule 1 list); make T017 green
-- [ ] T021 [US1] Swap imports in `src/App.tsx`, `src/components/overview/OverviewScreen.tsx`, `src/components/plant-list/PlantListScreen.tsx`, `src/components/plant-detail/PlantDetailScreen.tsx`, `src/components/settings/SettingsScreen.tsx`, `src/components/add-plant/AddPlantScreen.tsx` (and `src/components/shared/DeviceNotice.tsx` consumer path) from `components/shared/*` to `src/design/index.ts`; behavior unchanged (FR-005)
-- [ ] T022 [US1] Delete migrated legacy files `src/components/shared/Layout.tsx`, `Banner.tsx`, `ConfirmDialog.tsx`, `EmptyState.tsx`, `DeviceNotice.tsx` and their now-unused CSS rules in `src/styles/app.css` (`.layout-*`, `.banner*`, `.dialog*`, `.empty-state`) — verify with a grep that no references remain (FR-006; keep rules still used by unmigrated screens)
-- [ ] T023 [US1] Run all gates + dark-mode smoke + `du -sh dist` (record in plan per quickstart.md) and commit ("[002] US1 shell + shared components")
+- [x] T018 [P] [US1] Implement atoms `Button`, `TextField`, `Checkbox`, `Typography` per catalog rows in `src/design/atoms/` (wrapper shape per contract Rule 3); make T008–T011 green ✓
+- [x] T019 [P] [US1] Implement molecules `Banner`, `ConfirmDialog`, `EmptyState`, `StatusPill`, `DeviceNotice` per catalog rows in `src/design/molecules/`; make T012–T016 green ✓
+- [x] T020 [US1] Implement organism `Layout` in `src/design/organisms/Layout.tsx` (app bar + bottom navigation + existing `ErrorBoundary` wrapping preserved), re-export `Layout` and all new components via `src/design/index.ts` (contract Rule 1 list); make T017 green ✓ (ErrorBoundary moved into the design layer per analysis C1; nav hash list kept byte-identical to v1 — the v1 "Plants"→overview route quirk is preserved pending a deliberate post-migration fix)
+- [x] T021 [US1] Swap imports in `src/App.tsx`, `src/components/overview/OverviewScreen.tsx`, `src/components/plant-list/PlantListScreen.tsx`, `src/components/plant-detail/PlantDetailScreen.tsx`, `src/components/settings/SettingsScreen.tsx`, `src/components/add-plant/AddPlantScreen.tsx` (and `src/components/shared/DeviceNotice.tsx` consumer path) from `components/shared/*` to `src/design/index.ts`; behavior unchanged (FR-005) ✓ (plus detail sections: `EditDeleteSection`, `HistorySection`, `InfoSection`; `AddPlantScreen` had no shared imports)
+- [x] T022 [US1] Delete migrated legacy files `src/components/shared/Layout.tsx`, `Banner.tsx`, `ConfirmDialog.tsx`, `EmptyState.tsx`, `DeviceNotice.tsx` and their now-unused CSS rules in `src/styles/app.css` (`.layout-*`, `.banner*`, `.dialog*`, `.empty-state`) — verify with a grep that no references remain (FR-006; keep rules still used by unmigrated screens) ✓ (deleted files + `.layout-*`/`.dialog*` + error-boundary original; `.banner*` KEPT — still referenced by `AddPlantScreen`/`SettingsScreen` until US2/US4)
+- [x] T023 [US1] Run all gates + dark-mode smoke + `du -sh dist` (record in plan per quickstart.md) and commit ("[002] US1 shell + shared components") ✓ 138/138 suites, lint+typecheck clean, dist 598 KB (font-scope fix per amended research §R4: latin-only woff2, weights 400/500/700)
 
 **Checkpoint**: User Story 1 fully functional and testable independently — app shell, banners, dialogs, pills all on the new system; screens still visually coherent (palette-level migration).
 

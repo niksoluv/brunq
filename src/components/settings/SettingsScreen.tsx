@@ -12,8 +12,7 @@ import {
   validateBackupJson,
   type BackupDocument,
 } from "../../data/export";
-import { Banner } from "../shared/Banner";
-import { ConfirmDialog } from "../shared/ConfirmDialog";
+import { Banner, ConfirmDialog } from "../../design";
 
 /** Inline import state machine: parse → confirm ×2 → execute. */
 type ImportStage =

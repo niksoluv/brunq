@@ -1,7 +1,7 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { careLogRepository, type CareLogRow } from "../../data/repositories";
 import { ACTIVITY_LABEL } from "../shared/labels";
-import { EmptyState } from "../shared/EmptyState";
+import { EmptyState } from "../../design";
 
 /** Immutable history (US4 / FR-012): insert-only entries, no edit affordances. */
 export function HistorySection(props: {

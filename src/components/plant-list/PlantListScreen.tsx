@@ -6,7 +6,7 @@ import {
   plantTitle,
   speciesLabel,
 } from "../shared/labels";
-import { EmptyState } from "../shared/EmptyState";
+import { EmptyState } from "../../design";
 import { navigate } from "../../router";
 
 /** Plant collection (US1). Newest-oldest irrelevant here: stable sort by

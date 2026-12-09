@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useHashRoute, type Route } from "./router";
-import { Layout } from "./components/shared/Layout";
-import { Banner } from "./components/shared/Banner";
-import { DeviceNotice } from "./components/shared/DeviceNotice";
+import { Layout, Banner, DeviceNotice } from "./design";
 import {
   ensureSeeded,
   plantsRepository,

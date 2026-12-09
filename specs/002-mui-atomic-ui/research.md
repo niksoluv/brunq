@@ -20,11 +20,11 @@
 **Rationale**: jsdom has no CSS engine, so Emotion class hashes are meaningless in tests — the plan therefore forbids class-name assertions in all suites (research §R7). Production build is unaffected (standard MUI path, tree-shaken ESM).
 **Alternatives considered**: Pigment CSS / tailwind-style zero-runtime (not the stable official path for v9 at decision time; rejected as unnecessary complexity).
 
-## R4 — Typography & fonts (offline)
+## R4 — Typography & fonts (offline) — AMENDED during US1 (2026-12-09)
 
-**Decision**: `@fontsource/roboto` (woff2, latin subset) imported in `src/design/ThemeProvider.tsx`; MUI theme keeps the library default `Roboto` typography.
-**Rationale**: Palette-level migration (Clarifications Q1) chose library-standard typography; FR-004 requires local bundling — fontsource self-hosts and `vite.config.ts` already precaches `woff2` via the workbox glob, so the PWA offline shell covers fonts with no manifest change. Size cost is measured against the 771 KB ceiling (§R8).
-**Alternatives considered**: keep system-ui stack (rejected by clarification Q1 — library-standard chosen); Google Fonts CDN (rejected — FR-004).
+**Decision**: `@fontsource/roboto` woff2 files (latin subset only, weights 400/500/700 injected via `@font-face` in `src/design/ThemeProvider.tsx`); MUI theme keeps the library default `Roboto` typography.
+**Rationale**: Palette-level migration (Clarifications Q1) chose library-standard typography; FR-004 requires local bundling — woff2 already precaches via the workbox glob. The initial generic `@fontsource/roboto/*.css` imports were amended: they bundle every unicode subset in both woff2 and woff (≈34 files, several hundred KB), blowing the FR-011 ceiling; latin-subset woff2-only injection keeps every supported browser covered at ≈65 KB. Weight 300 (MUI's lightest heading default) is dropped — v1 never used it; missing-weight fallback is the browser's nearest-weight synthesis.
+**Alternatives considered**: Google Fonts CDN (rejected — FR-004); system-ui stack (rejected by clarification Q1); full fontsource CSS bundles (rejected — size ceiling).
 
 ## R5 — Icons
 

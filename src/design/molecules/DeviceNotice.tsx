@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { Banner } from "./Banner";
+import { Button } from "../atoms/Button";
 
 const STORAGE_KEY = "brunq.device-notice.v1";
 
 /**
  * First-run device-data warning (spec edge case §browser data): the user is
  * warned that data lives on the device, once, dismissible. Dismissal is a
- * per-browser convenience flag only.
+ * per-browser convenience flag only. Storage failures surface the warning
+ * instead of hiding it (principle V).
  */
 export function DeviceNotice(): React.ReactElement | null {
   const [show, setShow] = useState<boolean | null>(null);
@@ -34,9 +36,7 @@ export function DeviceNotice(): React.ReactElement | null {
     <Banner kind="info">
       Your plants and history live only on this device — export a backup in
       Settings to keep them safe.{" "}
-      <button type="button" className="btn" onClick={dismiss}>
-        Got it
-      </button>
+      <Button onClick={dismiss}>Got it</Button>
     </Banner>
   );
 }

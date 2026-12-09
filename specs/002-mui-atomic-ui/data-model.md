@@ -13,10 +13,11 @@ The catalog defines what `src/design/index.ts` (the single public surface, FR-01
 | Tier | Component (public name) | Wraps / replaces | Used by | Contract notes |
 |---|---|---|---|---|
 | organism | `Layout` | `components/shared/Layout.tsx` + app.css `.layout-*` | App root | app bar + bottom navigation + `ErrorBoundary` semantics preserved; `active` prop unchanged |
+| organism | `ErrorBoundary` | `components/shared/ErrorBoundary.tsx` (analysis C1: moved into the design layer with `Layout`, whose fallback needs it; catalog added during US1) | `Layout` | class component; fallback = visible error banner + reload (principle V) |
 | molecule | `Banner` | `shared/Banner.tsx` + `.banner*` classes | Settings, DeviceNotice, seed error, form errors | `kind: "error" \| "warning" \| "info"`, role preserved; children incl. action button |
 | molecule | `ConfirmDialog` | `shared/ConfirmDialog.tsx` + `.dialog*` classes | Settings (×2), plant delete | portal (research §R7); blocking confirm, explicit cancel — FR-007 |
 | molecule | `EmptyState` | `shared/EmptyState.tsx` | Overview, PlantList, PlantDetail | message/detail/optional action |
-| molecule | `StatusPill` | `.badge-.badge-*` spans (raw, no component today) | Overview, PlantList | `state: "overdue" \| "due_today" \| "upcoming"` → label + tone |
+| molecule | `StatusPill` | `.badge-.badge-*` spans (raw, no component today) | Overview, PlantList | `state: "overdue" \| "due_today" \| "upcoming"`; **presentational (analysis C2): screens pass the v1 label via props (labels.ts stays the single text source); the pill owns tone via per-scheme `--brunq-soft-*`vars** |
 | molecule | `DeviceNotice` | `shared/DeviceNotice.tsx` | Overview | dismissal per-browser flag logic unchanged |
 | atom | `Button` | `.btn .btn-primary .btn-danger` | everywhere | variants; `type="submit"` case for forms |
 | atom | `TextField` | `input` + `.field-label` | AddPlant form, species combobox | label, value, maxLength, error display |

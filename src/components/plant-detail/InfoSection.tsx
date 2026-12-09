@@ -7,8 +7,7 @@ import {
   type SpeciesRow,
 } from "../../data/repositories";
 import { getCareInfo } from "../../services/enrichment";
-import { Banner } from "../shared/Banner";
-import { EmptyState } from "../shared/EmptyState";
+import { Banner, EmptyState } from "../../design";
 
 /**
  * Care information & tips with attribution (US3, FR-008..010). Reads the

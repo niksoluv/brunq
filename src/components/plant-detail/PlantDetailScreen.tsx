@@ -5,7 +5,7 @@ import { InfoSection } from "./InfoSection";
 import { AdjustPlanControl } from "./AdjustPlanControl";
 import { HistorySection } from "./HistorySection";
 import { EditDeleteSection } from "./EditDeleteSection";
-import { EmptyState } from "../shared/EmptyState";
+import { EmptyState } from "../../design";
 import { navigate } from "../../router";
 import { plantTitle } from "../shared/labels";
 

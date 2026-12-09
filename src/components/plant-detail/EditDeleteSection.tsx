@@ -5,7 +5,7 @@ import {
   type SpeciesRow,
 } from "../../data/repositories";
 import { navigate } from "../../router";
-import { ConfirmDialog } from "../shared/ConfirmDialog";
+import { ConfirmDialog } from "../../design";
 
 /**
  * Edit + delete (US4 / FR-002, FR-015). Deletion cascades plan, activities

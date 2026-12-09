@@ -8,7 +8,7 @@ import {
 import { dueState, todayISO } from "../../domain/schedule";
 import type { DueState } from "../../domain/schedule";
 import { ACTIVITY_LABEL, DUE_STATE_LABEL, plantTitle } from "../shared/labels";
-import { EmptyState } from "../shared/EmptyState";
+import { EmptyState } from "../../design";
 
 type TaskGroup = "overdue" | "due_today" | "upcoming";
 

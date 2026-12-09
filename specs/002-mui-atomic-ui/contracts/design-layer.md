@@ -14,7 +14,7 @@ One durable interface between the screens (pages) and the component library + th
 theme-related: DesignProvider
 organisms: Layout
 molecules: Banner, ConfirmDialog, EmptyState, StatusPill, DeviceNotice
-atoms: Button, TextField, Checkbox, Typography, Combobox
+atoms: Button, TextField, Checkbox, Typography, Combobox, Card
 ```
 
 Additions/removals to this list are contract changes (rule 4).

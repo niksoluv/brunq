@@ -18,6 +18,8 @@ export {
 } from "./atoms/Button";
 export { TextField } from "./atoms/TextField";
 export { Checkbox } from "./atoms/Checkbox";
+export { Combobox, type ComboboxOption } from "./atoms/Combobox";
+export { Card } from "./atoms/Card";
 export {
   Typography,
   type TypographyVariant,

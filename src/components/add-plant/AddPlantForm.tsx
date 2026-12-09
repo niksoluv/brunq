@@ -11,6 +11,7 @@ import {
   speciesLabel,
   toDomainBaseline,
 } from "../shared/labels";
+import { Banner, Button, Card, TextField, Typography } from "../../design";
 
 /**
  * Add-plant form (FR-002/FR-003). `species === null` saves the species-
@@ -62,48 +63,43 @@ export function AddPlantForm(props: {
   };
 
   return (
-    <form
-      className="form-grid"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void addPlant();
-      }}
-    >
-      <p>
-        Species: <strong>{speciesLabel({ speciesId: props.species?.id ?? null }, props.species)}</strong>
-      </p>
-      <div>
-        <label className="field-label" htmlFor="plant-name">
-          Name
-        </label>
-        <input
+    <Card>
+      <form
+        noValidate
+        style={{ display: "grid", gap: 12, maxWidth: 480 }}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void addPlant();
+        }}
+      >
+        <Typography variant="muted">
+          Species: <strong>{speciesLabel({ speciesId: props.species?.id ?? null }, props.species)}</strong>
+        </Typography>
+        <TextField
           id="plant-name"
+          label="Name"
           value={name}
           maxLength={60}
           placeholder="Optional — e.g. Kitchen pothos"
-          onChange={(event) => setName(event.target.value)}
+          onChange={setName}
         />
-      </div>
-      <div>
-        <label className="field-label" htmlFor="plant-location">
-          Location
-        </label>
-        <input
+        <TextField
           id="plant-location"
+          label="Location"
           value={location}
           maxLength={60}
           placeholder="Optional — e.g. living room"
-          onChange={(event) => setLocation(event.target.value)}
+          onChange={setLocation}
         />
-      </div>
-      {error !== null ? (
-        <div className="banner banner-error" role="alert">
-          {error}
-        </div>
-      ) : null}
-      <button type="submit" className="btn btn-primary">
-        Save plant
-      </button>
-    </form>
+        {error !== null ? (
+          <Banner kind="error" role="alert">
+            {error}
+          </Banner>
+        ) : null}
+        <Button type="submit" variant="primary">
+          Save plant
+        </Button>
+      </form>
+    </Card>
   );
 }

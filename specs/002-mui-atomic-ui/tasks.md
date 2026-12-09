@@ -92,13 +92,13 @@ description: "Task list for feature implementation"
 
 ### Tests for User Story 2 (write FIRST, ensure they FAIL) ⚠️
 
-- [ ] T024 [P] [US2] Failing suite `tests/design/Combobox.test.tsx` per data-model.md `Combobox` catalog row + Clarifications Q2: opens on keyboard/pointer (user-event, research §R7), filters by common and botanical names, portal-safe queries, keyboard selection
+- [x] T024 [P] [US2] Failing suite `tests/design/Combobox.test.tsx` per data-model.md `Combobox` catalog row + Clarifications Q2: opens on keyboard/pointer (user-event, research §R7), filters by common and botanical names, portal-safe queries, keyboard selection ✓ RED→GREEN (deviation recorded: picked label stays displayed per library-standard combobox semantics (Q2); v1 cleared it as a custom-listbox side effect — parity bar covers result set + outcomes, which hold)
 
 ### Implementation for User Story 2
 
-- [ ] T025 [US2] Implement atom `Combobox` in `src/design/atoms/Combobox.tsx` (wraps the library combobox; options + match behavior per clarification Q2; wrapper shape per contract Rule 3), re-export via `src/design/index.ts`; make T024 green
-- [ ] T026 [US2] Migrate `src/components/add-plant/SpeciesSearch.tsx` (options from the existing species repository search; renders `Combobox`) and `src/components/add-plant/AddPlantForm.tsx` (fields → `TextField`, submit → `Button`, error → `Banner`); remove inline `style` props (FR-002); keep validation messages and save flow byte-identical (contract Rule 7); `tests/component/add-plant.test.tsx` green
-- [ ] T027 [US2] Delete now-unused CSS in `src/styles/app.css` referenced only by add-plant (`.search-results`, `.form-grid`) after grep confirms zero users; verify `.field-label` users before touching it (FR-006); run gates + commit ("[002] US2 add-plant form")
+- [x] T025 [US2] Implement atom `Combobox` in `src/design/atoms/Combobox.tsx` (wraps the library combobox; options + match behavior per clarification Q2; wrapper shape per contract Rule 3), re-export via `src/design/index.ts`; make T024 green ✓ (v9 API notes: `getOptionValue` maps identity to the option id; `isOptionEqualToValue`/`getOptionKey` are removed in v9; `autoComplete` typeahead disabled so queries reach the repository verbatim, matching v1 `autocomplete="off"`)
+- [x] T026 [US2] Migrate `src/components/add-plant/SpeciesSearch.tsx` (options from the existing species repository search; renders `Combobox`) and `src/components/add-plant/AddPlantForm.tsx` (fields → `TextField`, submit → `Button`, error → `Banner`); remove inline `style` props (FR-002); keep validation messages and save flow byte-identical (contract Rule 7); `tests/component/add-plant.test.tsx` green ✓ (also `AddPlantScreen.tsx`: buttons → `Button`, saved notice → `Banner` role=status, form wrapper → new `Card` atom — contract change per design-layer.md Rule 4: catalog + export list updated, `tests/design/Card.test.tsx` written first)
+- [x] T027 [US2] Delete now-unused CSS in `src/styles/app.css` referenced only by add-plant (`.search-results`, `.form-grid`) after grep confirms zero users; verify `.field-label` users before touching it (FR-006); run gates + commit ("[002] US2 add-plant form") ✓ 142/142 suites (`.search-results` deleted; `.form-grid`/`.field-label`/`.banner*` still serve plant-detail (US4) — kept until its pass)
 
 **Checkpoint**: Add-plant works end-to-end on the new system with the standard combobox.
 

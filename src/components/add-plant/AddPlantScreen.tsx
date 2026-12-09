@@ -4,6 +4,7 @@ import { AddPlantForm } from "./AddPlantForm";
 import { navigate } from "../../router";
 import { speciesLabel } from "../shared/labels";
 import type { PlantRow, SpeciesRow } from "../../data/repositories";
+import { Banner, Button, Card } from "../../design";
 
 /**
  * Add-plant flow (US1): search → select → optional details → save →
@@ -31,18 +32,16 @@ export function AddPlantScreen(): React.ReactElement {
               setSelected(species);
             }}
           />
-          <button
-            type="button"
-            className="btn"
+          <Button
             onClick={() => {
               setGenericMode(true);
               setSelected(null);
             }}
           >
             Plant not in the list? Add without species knowledge
-          </button>
+          </Button>
           {selected !== null || genericMode ? (
-            <div className="card" style={{ marginTop: 16 }}>
+            <Card>
               <AddPlantForm
                 species={speciesForRow}
                 onSaved={(plant: PlantRow) => {
@@ -50,23 +49,23 @@ export function AddPlantScreen(): React.ReactElement {
                   navigate(`/plant/${plant.id}`);
                 }}
               />
-            </div>
+            </Card>
           ) : null}
         </>
       ) : (
-        <div className="banner banner-info" role="status">
-          Plant saved — {savedLabel}. Opening its page…{" "}
-          <button
-            type="button"
-            className="btn"
-            onClick={() => {
-              setSavedMessage(null);
-              setGenericMode(false);
-              setSelected(null);
-            }}
-          >
-            Add another plant
-          </button>
+        <div role="status">
+          <Banner kind="info" role="status">
+            Plant saved — {savedLabel}. Opening its page…{" "}
+            <Button
+              onClick={() => {
+                setSavedMessage(null);
+                setGenericMode(false);
+                setSelected(null);
+              }}
+            >
+              Add another plant
+            </Button>
+          </Banner>
         </div>
       )}
     </>

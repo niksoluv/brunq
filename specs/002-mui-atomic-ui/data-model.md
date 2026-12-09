@@ -24,6 +24,7 @@ The catalog defines what `src/design/index.ts` (the single public surface, FR-01
 | atom | `Checkbox` | `input[type=checkbox]` | Settings toggle | controlled + disabled + change |
 | atom | `Typography` | `p.muted`, `.screen-title`, `.group-heading`, `.plant-card-title`, `.attribution` | everywhere | variants: screenTitle, groupHeading, cardTitle, muted, attribution |
 | atom | `Combobox` | `SpeciesSearch.tsx` custom listbox (Clarifications Q2: library-standard combobox) | AddPlant (screen-local `SpeciesSearch.tsx` consumes it) | wraps the library combobox; portal + user-event rules per research §R7; result-set parity with v1 |
+| atom | `Card` | `.card` class (legacy block styling) | AddPlant screen wrapper; Overview, PlantList (US3) | replaces the v1 bordered card block; soft shadow via theme elevation |
 
 Everything else (`data/`, `domain/`, `services/`, repositories, scheduler logic) is explicitly out of the catalog.
 

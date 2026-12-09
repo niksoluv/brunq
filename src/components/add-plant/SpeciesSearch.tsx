@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { speciesRepository, type SpeciesRow } from "../../data/repositories";
+import { Combobox, type ComboboxOption } from "../../design";
 
 function SpeciesSearch(props: {
   onSelect: (species: SpeciesRow) => void;
@@ -19,40 +20,27 @@ function SpeciesSearch(props: {
     [],
   );
 
+  const options: ComboboxOption[] = (results ?? []).map((match) => ({
+    id: match.species.id,
+    primary: match.species.commonName,
+    secondary: match.species.botanicalName,
+  }));
+
+  const pick = (picked: ComboboxOption | null): void => {
+    if (picked === null) return;
+    const row = (results ?? []).find((m) => m.species.id === picked.id)?.species;
+    if (row === undefined) return;
+    props.onSelect(row);
+    setQuery("");
+  };
+
   return (
-    <div>
-      <label className="field-label" htmlFor="species-search">
-        Search species
-      </label>
-      <input
-        id="species-search"
-        type="search"
-        value={query}
-        placeholder="e.g. monstera"
-        autoComplete="off"
-        onChange={(event) => setQuery(event.target.value)}
-      />
-      {results.length > 0 ? (
-        <ul className="search-results" role="listbox" aria-label="Species suggestions">
-          {results.map((match) => (
-            <li
-              key={match.species.id}
-              role="option"
-              aria-selected="false"
-              onClick={() => {
-                props.onSelect(match.species);
-                setQuery("");
-              }}
-            >
-              <strong>{match.species.commonName}</strong>
-              <span className="muted"> — {match.species.botanicalName}</span>
-            </li>
-          ))}
-        </ul>
-      ) : debounced.length > 0 ? (
-        <p className="muted">No matching species found.</p>
-      ) : null}
-    </div>
+    <Combobox
+      label="Search species"
+      options={options}
+      onQueryChange={setQuery}
+      onPick={pick}
+    />
   );
 }
 

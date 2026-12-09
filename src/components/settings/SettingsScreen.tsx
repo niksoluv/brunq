@@ -12,7 +12,15 @@ import {
   validateBackupJson,
   type BackupDocument,
 } from "../../data/export";
-import { Banner, ConfirmDialog } from "../../design";
+import {
+  Banner,
+  Button,
+  Card,
+  Checkbox,
+  ConfirmDialog,
+  Stack,
+  Typography,
+} from "../../design";
 
 /** Inline import state machine: parse → confirm ×2 → execute. */
 type ImportStage =
@@ -89,46 +97,41 @@ export function SettingsScreen(props: {
 
   return (
     <>
-      <h2 className="screen-title">Settings</h2>
+      <Typography variant="screenTitle">Settings</Typography>
       {notice !== null ? <Banner kind="warning">{notice}</Banner> : null}
       {settings === undefined ? (
-        <p className="muted">Loading…</p>
+        <Typography variant="muted">Loading…</Typography>
       ) : (
-        <div className="card">
-          <div className="setting-row">
-            <label
-              className="field-label"
-              htmlFor="reminders-toggle"
-              style={{ margin: 0 }}
-            >
-              Reminders
-            </label>
-            <input
+        <Card>
+          <Stack gap={1.5} justify="space-between" wrap>
+            <Checkbox
               id="reminders-toggle"
-              type="checkbox"
+              label="Reminders"
               checked={enabled}
               disabled={busy.current}
-              onChange={(event) => void onToggle(event.target.checked)}
+              onChange={(checked) => void onToggle(checked)}
             />
-          </div>
-          <p className="muted">
+          </Stack>
+          <Typography variant="muted">
             One reminder when a task is due (opt-in). Reminders are a
             convenience — the schedule works without them.
-          </p>
-        </div>
+          </Typography>
+        </Card>
       )}
 
-      <br />
-      <h3 className="group-heading">Backup &amp; restore</h3>
-      <div className="card">
-        <p className="muted">
+      <div style={{ marginTop: 16 }}>
+        <Typography variant="groupHeading">
+          Backup &amp; restore
+        </Typography>
+      </div>
+      <Card>
+        <Typography variant="muted">
           Your plants and history live only on this device. A backup file
           restores them on another device or a fresh browser.
-        </p>
-        <div className="row-actions">
-          <button
-            type="button"
-            className="btn btn-primary"
+        </Typography>
+        <Stack gap={1}>
+          <Button
+            variant="primary"
             onClick={() => {
               void exportCollection()
                 .then((document) => {
@@ -144,14 +147,20 @@ export function SettingsScreen(props: {
             }}
           >
             Export backup
-          </button>
-        </div>
-        {backupNote !== null ? <p className="muted">{backupNote}</p> : null}
+          </Button>
+        </Stack>
+        {backupNote !== null ? (
+          <Typography variant="muted">{backupNote}</Typography>
+        ) : null}
 
-        <div>
-          <label className="field-label" htmlFor="import-file">
+        <div style={{ marginTop: 16 }}>
+          <Typography
+            component="label"
+            htmlFor="import-file"
+            variant="muted"
+          >
             Restore from backup file
-          </label>
+          </Typography>
           <input
             id="import-file"
             ref={fileInputRef}
@@ -167,14 +176,14 @@ export function SettingsScreen(props: {
               });
             }}
           />
-          <p className="muted">
+          <Typography variant="muted">
             Restoring replaces your current collection and history.
-          </p>
+          </Typography>
         </div>
         {importError !== null ? (
           <Banner kind="error">{importError}</Banner>
         ) : null}
-      </div>
+      </Card>
 
       <ConfirmDialog
         open={importStage.step === "confirm1"}

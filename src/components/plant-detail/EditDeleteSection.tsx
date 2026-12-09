@@ -5,7 +5,7 @@ import {
   type SpeciesRow,
 } from "../../data/repositories";
 import { navigate } from "../../router";
-import { ConfirmDialog } from "../../design";
+import { Banner, Button, Card, Stack, TextField, ConfirmDialog } from "../../design";
 
 /**
  * Edit + delete (US4 / FR-002, FR-015). Deletion cascades plan, activities
@@ -49,10 +49,8 @@ export function EditDeleteSection(props: {
 
   return (
     <>
-      <div className="row-actions">
-        <button
-          type="button"
-          className="btn"
+      <Stack gap={1}>
+        <Button
           onClick={() => {
             setName(props.plant.displayName ?? "");
             setLocation(props.plant.location ?? "");
@@ -60,54 +58,46 @@ export function EditDeleteSection(props: {
           }}
         >
           Edit
-        </button>
-        <button
-          type="button"
-          className="btn btn-danger"
-          onClick={() => setDeleting(true)}
-        >
+        </Button>
+        <Button variant="danger" onClick={() => setDeleting(true)}>
           Delete plant
-        </button>
-      </div>
+        </Button>
+      </Stack>
 
       {editing ? (
-        <form className="form-grid" onSubmit={saveEdit} style={{ marginTop: 16 }}>
-          <div>
-            <label className="field-label" htmlFor="edit-name">
-              Plant name
-            </label>
-            <input
+        <Card>
+          <form
+            noValidate
+            style={{ display: "grid", gap: 12, maxWidth: 480 }}
+            onSubmit={saveEdit}
+          >
+            <TextField
               id="edit-name"
+              label="Plant name"
               value={name}
               maxLength={60}
-              onChange={(event) => setName(event.target.value)}
+              onChange={setName}
             />
-          </div>
-          <div>
-            <label className="field-label" htmlFor="edit-location">
-              Plant location
-            </label>
-            <input
+            <TextField
               id="edit-location"
+              label="Plant location"
               value={location}
               maxLength={60}
-              onChange={(event) => setLocation(event.target.value)}
+              onChange={setLocation}
             />
-          </div>
-          {error !== null ? (
-            <div className="banner banner-error" role="alert">
-              {error}
-            </div>
-          ) : null}
-          <div className="row-actions">
-            <button type="submit" className="btn btn-primary">
-              Save changes
-            </button>
-            <button type="button" className="btn" onClick={() => setEditing(false)}>
-              Cancel
-            </button>
-          </div>
-        </form>
+            {error !== null ? (
+              <Banner kind="error" role="alert">
+                {error}
+              </Banner>
+            ) : null}
+            <Stack gap={1}>
+              <Button type="submit" variant="primary">
+                Save changes
+              </Button>
+              <Button onClick={() => setEditing(false)}>Cancel</Button>
+            </Stack>
+          </form>
+        </Card>
       ) : null}
 
       <ConfirmDialog

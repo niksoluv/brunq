@@ -1,6 +1,7 @@
 import MuiTypography from "@mui/material/Typography";
 
 export type TypographyVariant =
+  | "body"
   | "screenTitle"
   | "groupHeading"
   | "cardTitle"
@@ -11,6 +12,7 @@ const COMPONENT: Record<
   TypographyVariant,
   "h2" | "h3" | "h4" | "p"
 > = {
+  body: "p",
   screenTitle: "h2",
   groupHeading: "h3",
   cardTitle: "h4",
@@ -19,32 +21,38 @@ const COMPONENT: Record<
 };
 
 /** Typography atom (v1 `.screen-title`, `.group-heading`,
- * `.plant-card-title`, `.muted`, `.attribution`). */
+ * `.plant-card-title`, `.muted`, `.attribution`, and plain paragraphs).
+ * `component="label"` + `htmlFor` covers the v1 settings file-input label. */
 export function Typography(props: {
-  variant: TypographyVariant;
+  variant?: TypographyVariant;
+  component?: "label";
+  htmlFor?: string;
   children: React.ReactNode;
 }): React.ReactElement {
+  const variant = props.variant ?? "body";
+  const isMuted = variant === "muted" || variant === "attribution";
   return (
     <MuiTypography
-      component={COMPONENT[props.variant]}
-      color={props.variant === "muted" || props.variant === "attribution" ? "text.secondary" : undefined}
+      component={props.component ?? COMPONENT[variant]}
+      htmlFor={props.htmlFor}
+      color={isMuted ? "text.secondary" : undefined}
       variant={
-        props.variant === "screenTitle"
+        variant === "screenTitle"
           ? "h6"
-          : props.variant === "groupHeading"
+          : variant === "groupHeading"
             ? "subtitle2"
-            : props.variant === "cardTitle"
+            : variant === "cardTitle"
               ? "subtitle1"
-              : props.variant === "attribution"
+              : variant === "attribution"
                 ? "caption"
                 : undefined
       }
       sx={
-        props.variant === "groupHeading"
+        variant === "groupHeading"
           ? { textTransform: "uppercase", letterSpacing: "0.05em" }
           : undefined
       }
-      data-variant={props.variant}
+      data-variant={variant}
     >
       {props.children}
     </MuiTypography>

@@ -7,6 +7,7 @@ import {
 import { adjustActivity, todayISO } from "../../domain/schedule";
 import { ACTIVITY_LABEL, DUE_STATE_LABEL } from "../shared/labels";
 import { dueState } from "../../domain/schedule";
+import { Button, Card, Stack, TextField, Typography } from "../../design";
 
 /**
  * Per-plant interval adjustments (US4 / FR-011): future-only, history
@@ -38,7 +39,7 @@ export function AdjustPlanControl(props: {
 
   return (
     <section aria-label="Adjust plan">
-      <h3 className="group-heading">Adjust plan</h3>
+      <Typography variant="groupHeading">Adjust plan</Typography>
       {props.plant.activities.map((activity) => (
         <AdjustRow
           key={activity.type}
@@ -51,9 +52,9 @@ export function AdjustPlanControl(props: {
           }}
         />
       ))}
-      <p className="muted">
+      <Typography variant="muted">
         Adjustments affect future occurrences only; history never changes.
-      </p>
+      </Typography>
     </section>
   );
 }
@@ -69,44 +70,29 @@ function AdjustRow(props: {
   const state = dueState(activity, props.today);
 
   return (
-    <div className="card">
-      <div className="task-row">
-        <div className="grow">
-          <h4 className="plant-card-title" style={{ margin: 0 }}>
-            {ACTIVITY_LABEL[activity.type]}
-          </h4>
-          <p className="muted" style={{ margin: 0 }}>
+    <Card>
+      <Stack gap={1.5} wrap>
+        <div style={{ flex: 1 }}>
+          <Typography variant="cardTitle">{ACTIVITY_LABEL[activity.type]}</Typography>
+          <Typography variant="muted">
             {DUE_STATE_LABEL[state]} · next due {activity.nextDueAt}
-          </p>
+          </Typography>
         </div>
-        <label
-          className="field-label"
-          htmlFor={`interval-${activity.type}`}
-          style={{ margin: 0 }}
-        >
-          Days
-        </label>
-        <input
-          id={`interval-${activity.type}`}
-          type="number"
-          min={1}
-          max={365}
-          style={{ width: 90 }}
-          value={draft}
-          aria-label={`${ACTIVITY_LABEL[activity.type]} interval (days)`}
-          onChange={(event) => setDraft(event.target.value)}
-        />
-        <button
-          type="button"
-          className="btn"
-          disabled={invalid}
-          onClick={() => {
-            props.onApply(draft);
-          }}
-        >
+        <div style={{ width: 90 }}>
+          <TextField
+            label="Days"
+            value={draft}
+            type="number"
+            min={1}
+            max={365}
+            inputAriaLabel={`${ACTIVITY_LABEL[activity.type]} interval (days)`}
+            onChange={setDraft}
+          />
+        </div>
+        <Button disabled={invalid} onClick={() => props.onApply(draft)}>
           Apply
-        </button>
-      </div>
-    </div>
+        </Button>
+      </Stack>
+    </Card>
   );
 }

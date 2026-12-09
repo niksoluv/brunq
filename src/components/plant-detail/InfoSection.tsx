@@ -7,7 +7,7 @@ import {
   type SpeciesRow,
 } from "../../data/repositories";
 import { getCareInfo } from "../../services/enrichment";
-import { Banner, EmptyState } from "../../design";
+import { Banner, Card, EmptyState, Typography } from "../../design";
 
 /**
  * Care information & tips with attribution (US3, FR-008..010). Reads the
@@ -56,50 +56,50 @@ export function InfoSection(props: {
 
   return (
     <section aria-label="Care information">
-      <h3 className="group-heading">Care information</h3>
+      <Typography variant="groupHeading">Care information</Typography>
       {offline ? (
         <Banner kind="warning">
           Offline — showing care information cached on {newest?.fetchedAt ?? "this device"}.
         </Banner>
       ) : null}
       {rows === undefined ? (
-        <p className="muted">Loading care information…</p>
+        <Typography variant="muted">Loading care information…</Typography>
       ) : newest === undefined ? (
-        <p className="muted">Care information is being prepared…</p>
+        <Typography variant="muted">Care information is being prepared…</Typography>
       ) : (
-        <div className="card">
+        <Card>
           {newest.payload.watering !== undefined ? (
-            <p>
+            <Typography>
               <strong>Water:</strong> {newest.payload.watering}
-            </p>
+            </Typography>
           ) : null}
           {newest.payload.light !== undefined ? (
-            <p>
+            <Typography>
               <strong>Light:</strong> {newest.payload.light}
-            </p>
+            </Typography>
           ) : null}
           {newest.payload.temperature !== undefined ? (
-            <p>
+            <Typography>
               <strong>Temperature:</strong> {newest.payload.temperature}
-            </p>
+            </Typography>
           ) : null}
           {newest.payload.tips.length > 0 ? (
             <>
-              <p>
+              <Typography>
                 <strong>Tips</strong>
-              </p>
-              <ul>
+              </Typography>
+              <ul style={{ margin: 0, paddingLeft: 20 }}>
                 {newest.payload.tips.map((tip, index) => (
                   <li key={index}>{tip}</li>
                 ))}
               </ul>
             </>
           ) : null}
-          <p className="attribution">
+          <Typography variant="attribution">
             Source: {newest.sourceName} · {newest.sourceUrl} · Fetched:{" "}
             {newest.fetchedAt}
-          </p>
-        </div>
+          </Typography>
+        </Card>
       )}
     </section>
   );

@@ -25,6 +25,7 @@ The catalog defines what `src/design/index.ts` (the single public surface, FR-01
 | atom | `Typography` | `p.muted`, `.screen-title`, `.group-heading`, `.plant-card-title`, `.attribution` | everywhere | variants: screenTitle, groupHeading, cardTitle, muted, attribution |
 | atom | `Combobox` | `SpeciesSearch.tsx` custom listbox (Clarifications Q2: library-standard combobox) | AddPlant (screen-local `SpeciesSearch.tsx` consumes it) | wraps the library combobox; portal + user-event rules per research §R7; result-set parity with v1 |
 | atom | `Card` | `.card` class (legacy block styling) | AddPlant screen wrapper; Overview, PlantList (US3) | replaces the v1 bordered card block; soft shadow via theme elevation |
+| atom | `Stack` | `.task-row`/`.row-actions`/`.history-item` flex layout + spacing | Overview, PlantDetail sections, Settings | flex layout primitive (direction/gap/wrap/justify/divider per v1 layout shapes, US4 contract change per design-layer.md Rule 4) |
 
 Everything else (`data/`, `domain/`, `services/`, repositories, scheduler logic) is explicitly out of the catalog.
 

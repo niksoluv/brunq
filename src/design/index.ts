@@ -20,6 +20,7 @@ export { TextField } from "./atoms/TextField";
 export { Checkbox } from "./atoms/Checkbox";
 export { Combobox, type ComboboxOption } from "./atoms/Combobox";
 export { Card } from "./atoms/Card";
+export { Stack } from "./atoms/Stack";
 export {
   Typography,
   type TypographyVariant,

@@ -5,7 +5,7 @@ import { InfoSection } from "./InfoSection";
 import { AdjustPlanControl } from "./AdjustPlanControl";
 import { HistorySection } from "./HistorySection";
 import { EditDeleteSection } from "./EditDeleteSection";
-import { EmptyState } from "../../design";
+import { EmptyState, Typography } from "../../design";
 import { navigate } from "../../router";
 import { plantTitle } from "../shared/labels";
 
@@ -34,7 +34,7 @@ export function PlantDetailScreen(props: {
   );
 
   if (plant === undefined) {
-    return <p className="muted">Loading…</p>;
+    return <Typography variant="muted">Loading…</Typography>;
   }
   if (plant === null) {
     return (
@@ -48,9 +48,9 @@ export function PlantDetailScreen(props: {
 
   return (
     <>
-      <h2 className="screen-title">{plantTitle(plant, species)}</h2>
+      <Typography variant="screenTitle">{plantTitle(plant, species)}</Typography>
       {plant.location !== undefined ? (
-        <p className="muted">Location: {plant.location}</p>
+        <Typography variant="muted">Location: {plant.location}</Typography>
       ) : null}
       <EditDeleteSection plant={plant} species={species} />
       <PlanSection plant={plant} species={species} />

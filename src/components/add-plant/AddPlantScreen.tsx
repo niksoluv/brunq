@@ -4,7 +4,7 @@ import { AddPlantForm } from "./AddPlantForm";
 import { navigate } from "../../router";
 import { speciesLabel } from "../shared/labels";
 import type { PlantRow, SpeciesRow } from "../../data/repositories";
-import { Banner, Button, Card } from "../../design";
+import { Banner, Button, Card, Typography } from "../../design";
 
 /**
  * Add-plant flow (US1): search → select → optional details → save →
@@ -23,7 +23,7 @@ export function AddPlantScreen(): React.ReactElement {
 
   return (
     <>
-      <h2 className="screen-title">Add plant</h2>
+      <Typography variant="screenTitle">Add plant</Typography>
       {savedMessage === null ? (
         <>
           <SpeciesSearch

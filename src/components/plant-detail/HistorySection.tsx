@@ -1,7 +1,7 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { careLogRepository, type CareLogRow } from "../../data/repositories";
 import { ACTIVITY_LABEL } from "../shared/labels";
-import { EmptyState } from "../../design";
+import { Card, EmptyState, Stack, StatusPill, Typography } from "../../design";
 
 /** Immutable history (US4 / FR-012): insert-only entries, no edit affordances. */
 export function HistorySection(props: {
@@ -15,17 +15,19 @@ export function HistorySection(props: {
 
   return (
     <section aria-label="Care history">
-      <h3 className="group-heading">History</h3>
+      <Typography variant="groupHeading">History</Typography>
       {entries === undefined ? (
-        <p className="muted">Loading history…</p>
+        <Typography variant="muted">Loading history…</Typography>
       ) : entries.length === 0 ? (
         <EmptyState message="No care recorded yet." detail="Completed tasks from the overview appear here." />
       ) : (
-        <div className="card">
-          {entries.map((entry) => (
-            <HistoryRow key={entry.id} entry={entry} />
-          ))}
-        </div>
+        <Card>
+          <Stack direction="column" gap={0.5} divider>
+            {entries.map((entry) => (
+              <HistoryRow key={entry.id} entry={entry} />
+            ))}
+          </Stack>
+        </Card>
       )}
     </section>
   );
@@ -34,10 +36,12 @@ export function HistorySection(props: {
 function HistoryRow(props: { entry: CareLogRow }): React.ReactElement {
   const entry = props.entry;
   return (
-    <div className="history-item">
-      <span className="badge badge-upcoming">{ACTIVITY_LABEL[entry.type]}</span>
-      <span className="grow">{entry.completedAt}</span>
-      {entry.note !== undefined ? <span className="muted">{entry.note}</span> : null}
-    </div>
+    <Stack gap={1.5} baseline>
+      <StatusPill state="upcoming" label={ACTIVITY_LABEL[entry.type]} />
+      <span style={{ flex: 1 }}>{entry.completedAt}</span>
+      {entry.note !== undefined ? (
+        <Typography variant="muted">{entry.note}</Typography>
+      ) : null}
+    </Stack>
   );
 }

@@ -43,4 +43,22 @@ describe("TextField atom", () => {
     );
     expect(screen.getByLabelText("Name")).toHaveAttribute("maxlength", "60");
   });
+
+  it("supports numeric fields with bounds and an aria-label (US4 AdjustPlanControl)", () => {
+    render(
+      <TextField
+        label="Days"
+        value="7"
+        onChange={() => undefined}
+        type="number"
+        min={1}
+        max={365}
+        inputAriaLabel="Watering interval (days)"
+      />,
+    );
+    const input = screen.getByLabelText("Watering interval (days)");
+    expect(input).toHaveAttribute("type", "number");
+    expect(input).toHaveAttribute("min", "1");
+    expect(input).toHaveAttribute("max", "365");
+  });
 });

@@ -4,7 +4,6 @@ import { registerSW } from "virtual:pwa-register";
 import App from "./App";
 import { DesignProvider } from "./design";
 import "./styles/tokens.css";
-import "./styles/app.css";
 
 // PWA service worker: auto-update registration (vite-plugin-pwa). Never
 // critical to scheduling — failures must stay visible at dev level only.

@@ -39,7 +39,7 @@ npm run preview    # serve the built bundle
 
 | Layer | Choice |
 |-------|--------|
-| UI | React 18 + TypeScript (strict), plain CSS design tokens, no state library (Dexie live queries are the state) |
+| UI | React 18 + TypeScript (strict), **Material UI v9** behind an atomic design layer (`src/design/`: theme + atoms/molecules/organisms, one public surface, ESLint import gate), bundled Roboto, automatic light/dark via `prefers-color-scheme`, no state library (Dexie live queries are the state) |
 | Data | IndexedDB via **Dexie 4** — local-first, no accounts, export/import as the portability bridge |
 | Scheduling | Pure `src/domain/` module: `nextDue = (lastCompleted ?? addedAt) + interval`, constant intervals (no auto-seasonality in v1) |
 | Plant knowledge | Bundled curated catalog (authoritative, offline) + attribution-carrying cache for future free-source adapters |

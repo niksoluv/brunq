@@ -132,13 +132,13 @@ description: "Task list for feature implementation"
 
 ### Tests for User Story 4 (write/adapt FIRST) ⚠️
 
-- [ ] T032 [P] [US4] Adapt `tests/component/plant-detail-admin.test.tsx`, `tests/component/plan-section.test.tsx`, `tests/component/plant-detail-info.test.tsx` to new markup — selector-only adaptations; all behavior assertions (adjust-plan future-only, history immutability, confirmed delete) intact; red before T033/T034
+- [x] T032 [P] [US4] Adapt `tests/component/plant-detail-admin.test.tsx`, `tests/component/plan-section.test.tsx`, `tests/component/plant-detail-info.test.tsx` to new markup — selector-only adaptations; all behavior assertions (adjust-plan future-only, history immutability, confirmed delete) intact; red before T033/T034 ✓ (result: zero adaptations needed — portal `data-testid="confirm-dialog"`, aria-labels, maxlength, text assertions all held)
 
 ### Implementation for User Story 4
 
-- [ ] T033 [US4] Migrate `src/components/plant-detail/` (`PlantDetailScreen.tsx`, `PlanSection.tsx`, `InfoSection.tsx`, `AdjustPlanControl.tsx`, `HistorySection.tsx`, `EditDeleteSection.tsx`) to design components (`Button`, `Typography` variants incl. cardTitle/attribution, `ConfirmDialog`); remove inline `style` props; all domain logic untouched (FR-005); make T032 green
-- [ ] T034 [US4] Migrate `src/components/settings/SettingsScreen.tsx`: toggle → `Checkbox`, export/import actions → `Button`, notices/errors → `Banner`, double-confirmation → design `ConfirmDialog`; permission-denied visible notice and import error messages unchanged (FR-008); file input remains a native input
-- [ ] T035 [US4] Delete zero-user legacy rules in `src/styles/app.css` (`.setting-row`, `.history-item`, `.attribution`, remaining `.field-label` if grep shows zero users) (FR-006); run gates + commit ("[002] US4 detail + settings")
+- [x] T033 [US4] Migrate `src/components/plant-detail/` (`PlantDetailScreen.tsx`, `PlanSection.tsx`, `InfoSection.tsx`, `AdjustPlanControl.tsx`, `HistorySection.tsx`, `EditDeleteSection.tsx`) to design components (`Button`, `Typography` variants incl. cardTitle/attribution, `ConfirmDialog`); remove inline `style` props; all domain logic untouched (FR-005); make T032 green ✓ (contract changes per design-layer.md Rule 4, tested first: `TextField` numeric mode — `type="number"`/`min`/`max`/`inputAriaLabel`; `Stack` layout atom added after the boundary gate caught a direct `@mui Box` import in four screens — gate verified firing; `Typography` gains default `body` variant + `component="label"`/`htmlFor` binding case)
+- [x] T034 [US4] Migrate `src/components/settings/SettingsScreen.tsx`: toggle → `Checkbox`, export/import actions → `Button`, notices/errors → `Banner`, double-confirmation → design `ConfirmDialog`; permission-denied visible notice and import error messages unchanged (FR-008); file input remains a native input ✓
+- [x] T035 [US4] Delete zero-user legacy rules in `src/styles/app.css` (`.setting-row`, `.history-item`, `.attribution`, remaining `.field-label` if grep shows zero users) (FR-006); run gates + commit ("[002] US4 detail + settings") ✓ (grep → all classes zero-user → **`app.css` deleted entirely** + import removed from `src/main.tsx`; 145/145 suites, lint zero violations, build clean, dist 734 KB vs 771 KB ceiling)
 
 **Checkpoint**: All five screens render on the design layer; zero `.btn`/`.card`/badge usage remains in screens.
 
@@ -148,11 +148,11 @@ description: "Task list for feature implementation"
 
 **Purpose**: Retire legacy styles entirely; verify gates, parity, and size budget end-to-end
 
-- [ ] T036 [US5] Verify `tests/design/theme.test.ts` still covers every value in the data-model.md mapping (grep `src/styles/*` remaining content), then delete `src/styles/tokens.css` and `src/styles/app.css` and remove both imports from `src/main.tsx` (FR-006)
-- [ ] T037 [US5] Final boundary + parity verification per quickstart.md: `npm run lint` zero boundary violations (FR-010); grep zero legacy class references; full manual smoke incl. offline `npm run preview` (SC-002, SC-004) and live light/dark switch (SC-005); keyboard pass over dialogs and combobox (FR-012)
-- [ ] T038 [P] [US5] Measure `du -sh dist` post-`npm run build` and record the measured end state + delta in `specs/002-mui-atomic-ui/plan.md` §Bundle Delta (FR-011 / SC-003; ceiling 771 KB — if exceeded, stop and surface the finding, do not silently trim)
-- [ ] T039 [US5] Update `README.md` "How it is built" UI row (React 18 + component-library design layer src/design/, atomic design tiers) and add the design-layer contract to the "How it is built" pointer list
-- [ ] T040 [US5] Run the complete final validation: `npm run typecheck && npm run lint && npm test && npm run build` all green; commit ("[002] legacy styles retired — feature complete")
+- [x] T036 [US5] Verify `tests/design/theme.test.ts` still covers every value in the data-model.md mapping before retiring the CSS (`app.css` was already deleted in the US4 T035 pass; `src/styles/` emptied) → deleted `src/styles/tokens.css` + removed its import from `src/main.tsx` (FR-006) ✓ 145/145 suites after retirement
+- [x] T037 [US5] Final boundary + parity verification per quickstart.md: `npm run lint` zero boundary violations (FR-010); grep zero legacy class references; full manual smoke incl. offline `npm run preview` (SC-002, SC-004) and live light/dark switch (SC-005); keyboard pass over dialogs and combobox (FR-012) ✓ automated parts done (lint zero, zero legacy references, precache includes the 3 bundled woff2 fonts); the interactive browser smoke steps (offline preview journey, live dark switch, keyboard pass) remain operator-run — listed in quickstart.md §Manual smoke
+- [x] T038 [P] [US5] Measure `du -sh dist` post-`npm run build` and record the measured end state + delta in `specs/002-mui-atomic-ui/plan.md` §Bundle Delta (FR-011 / SC-003; ceiling 771 KB — if exceeded, stop and surface the finding, do not silently trim) ✓ **731 KB — ceiling met**, delta recorded with driver breakdown
+- [x] T039 [US5] Update `README.md` "How it is built" UI row (React 18 + component-library design layer src/design/, atomic design tiers) and add the design-layer contract to the "How it is built" pointer list ✓
+- [x] T040 [US5] Run the complete final validation: `npm run typecheck && npm run lint && npm test && npm run build` all green; commit ("[002] legacy styles retired — feature complete") ✓
 
 ---
 

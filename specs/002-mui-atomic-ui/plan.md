@@ -92,11 +92,12 @@ tests/
 
 **Structure Decision**: Extend the existing single-project layout with one new source folder `src/design/` — no additional package (constitution: fewer than 3 projects). Screens stay where they are as the "pages" tier; the design layer is the only author of MUI usage (ESLint-enforced).
 
-## Bundle Delta (recorded at completion)
+## Bundle Delta (measured at completion, 2026-12-09)
 
-- **Baseline** (2026-12-09): **385 KB** raw `dist/` bytes (`du -sh dist`; JS+CSS ≈ 359 KB)
-- **After migration**: *recorded by the final `/speckit-implement` task*
-- **Hard ceiling**: 771 KB (FR-011 / SC-003); accounting method: raw bytes of `dist/` contents, same method as baseline
+- **Baseline** (2026-12-09, pre-migration): **385 KB** raw `dist/` bytes (`du -sh dist`; JS+CSS ≈ 359 KB)
+- **After migration**: **731 KB** raw `dist/` bytes; PWA precache 13 entries = 714.33 KiB (fonts incl. 3 latin-subset woff2)
+- **Hard ceiling**: 771 KB (FR-011 / SC-003) — **met**, ~40 KB margin. Delta +90% driven by: single-chunk JS (React + MUI core + Emotion + Dexie + app, minified ~500 KB, gzip ≈ 140–150 KB on the wire) and library-standard bundled typography (~65 KB, research §R4). Interim peaks were caught and fixed during the passes (generic fontsource CSS imports would have blown the ceiling; latin-only woff2 scope per amended §R4).
+- **Noted for the future** (no action taken — YAGNI): code-splitting the MUI chunk (`manualChunks`) and lazy routes would drop the initial payload further if a later feature needs it.
 
 ## Toolchain versions (installed 2026-12-09)
 

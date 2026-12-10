@@ -88,3 +88,15 @@ Run only after all automated checks pass:
 - Live species/details/guide smoke passes or the feature remains disabled/unreleased with the limitation reported.
 - No credential or authenticated URL appears in artifacts, exports, logs, errors, attribution, fixtures, or committed test output.
 - Offline/bundled behavior, existing backups, current plants, schedules, and history remain intact.
+
+## Automation validation record (T044, 2026-12-10)
+
+Run from a clean tree at the phase-6 checkpoint (US1+US2+US3 committed; the
+phase-6 NIT fixes and README documentation in the working tree):
+
+- `npm run test` (run 1 and run 2, identical): **30 test files / 335 tests, 0 failed** — the 27-file pre-feature baseline (27 test files / 146 tests) plus all feature-003 suites (adapter, storage, mapping, enrichment contract, export/backup v2, settings/detail/add-plant/plan components).
+- `npm run typecheck`: passes, no output (tsc --noEmit, strict).
+- `npm run lint`: passes, no output (ESLint, project-wide).
+- `npm run build` (`vite build`): passes — `✓ built in 3.87s`; the ONLY warning is the pre-existing chunk-size warning (`Some chunks are larger than 500 kB after minification`, main bundle ≈ 694 kB). **No new warnings were introduced by this feature.**
+- Service-worker check (T043): `vite.config.ts` configures only `workbox.globPatterns` for static app assets and no `runtimeCaching`; the built `dist/sw.js` contains 0 occurrences of `perenual`, `runtimeCaching`, or `key=`, and registers exactly one route (the navigation fallback to `index.html`) — no authenticated Perenual runtime caching exists. The source-level boundary is pinned by `tests/contract/perenual-adapter.test.ts` (transport-boundary block: no storage, service-worker, or runtime-cache use with fetch always injected; sanitized-failure block: credential, URL, and body never leave the boundary) — 28/28 green, no gaps found, no extension needed.
+- Pending: task **T045** (the opt-in live provider gate) is still open and is NOT part of the automated phase — it requires the user to enter their personal API key in the running app's Settings UI. Until it passes, the feature's live-provider access is treated as unverified.

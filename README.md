@@ -22,6 +22,83 @@ constitution, spec, plan and task list — lives in
 - **Single-shot reminders** (opt-in browser notifications, one per due task).
 - **Export/import** the whole collection as a JSON backup file — portable
   across devices and future-proof for the planned Android version.
+- **Optional Perenual enrichment** (see below): richer, attributed species
+  details and care guides on top of the bundled catalog.
+
+## Optional Perenual enrichment (feature 003)
+
+The app can optionally enrich its bundled care advice with species details
+and care-guide sections from [Perenual](https://www.perenual.com/). This is
+**entirely optional** — without it, everything above works exactly the same.
+
+### Setup, and the personal-key warning
+
+- You enter **your own personal Perenual API key** in Settings → "Perenual
+  enrichment". The app connects only after the key passes validation.
+- The key is stored **only on this device** in the app's own local database.
+  It is transmitted **only directly to perenual.com** (as part of the
+  documented key query parameter on species/guide requests) and **never** in
+  backups, exports, logs, error messages, or the UI after saving (entry is
+  masked; a saved key is never shown again).
+- Treat it like any personal secret: it lives in your browser profile, so
+  keep the key personal, and remove it in Settings ("Remove credential") if
+  you stop using enrichment. Disabling enrichment or removing the credential
+  stops all external requests while your cached content and plants remain.
+- Requests carry only species names, identifiers, and search terms — never
+  your plant nicknames, locations, schedules, or history.
+
+### What enrichment covers (and what it does not)
+
+- Species overview fields and care-guide **sections in plain text**, shown
+  beside the bundled advice with source, public provider link, and the
+  original retrieval time.
+- **No photos, no FAQ, no pest/disease databases, no photo identification**
+  — these are deliberately out of scope of feature 003 and are not planned.
+- Bundled species are matched to Perenual by botanical identity; an exact
+  unambiguous match is applied automatically, several possible matches are
+  offered as a picker whose choice is remembered, and a no-match keeps the
+  bundled advice.
+
+### Offline, caching, and failures
+
+- Retrieved content is cached per species and **reused offline without new
+  requests** — cache reads are never gated, so cached content stays readable
+  while enrichment is off, the credential is missing, the quota is used up,
+  or the device is offline.
+- **Refreshing is explicit** (a button). A failed refresh never overwrites
+  your last good snapshot; its original retrieval timestamp is kept.
+- A rejected credential, denied plan access, or an exhausted quota becomes a
+  **persistent block**: automatic requests stop until you explicitly
+  reconnect or retry, so there is no background retry loop.
+
+### Quota and eligibility limits
+
+Perenual applies its own account-tier rules, species eligibility and request
+quotas; the app reports these as specific, separate states and protects your
+quota (single-flight lookups, no automatic retries). Which species and guide
+content your plan can actually access depends on your account and is
+verified only when you enable enrichment with your own credential.
+
+### Backups with external species (backup v2)
+
+- Exported backups are **version 2**: they additionally include the minimal
+  definitions (identity, baseline, origin, source note) of the external-only
+  species actually referenced by exported plants — never cached provider
+  content, match candidates, connection state, or credentials (settings stay
+  local).
+- Importing a **v2** backup restores those external species and their plants
+  (identity intact, schedules recomputed with the existing rules; content
+  re-downloads only after the new device's own credential is set up).
+- Older **v1 backups still import** unchanged (they never carried external
+  species; any previously stored external-only species set is removed).
+  New exports are always version 2.
+
+### Privacy and diagnostics
+
+Every Perenual operation records a sanitized, fixed-field event (operation,
+outcome, time, safe identity/error code, next action). These diagnostics
+never contain the credential, request URLs, raw provider responses, your
+search text, or plant data.
 
 ## Run it
 

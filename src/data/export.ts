@@ -82,12 +82,15 @@ export type ImportValidation =
 /* export                                                              */
 /* ------------------------------------------------------------------ */
 
-/** data-model §2 — an external-only catalog row (missing = bundled). */
+/**
+ * data-model §2 — an external-only catalog row carries the explicit
+ * `catalogOrigin: "perenual"` marker. A catalogOrigin-missing row means a
+ * BUNDLED seed row (compatibility rule), even if its id happens to use the
+ * `perenual:` shape — such an out-of-band row is therefore NOT part of the
+ * external set (never exported, never deleted by an import replace-all).
+ */
 function isExternalOnlyRow(row: SpeciesRow): boolean {
-  return (
-    row.catalogOrigin === "perenual" ||
-    (row.catalogOrigin === undefined && row.id.startsWith("perenual:"))
-  );
+  return row.catalogOrigin === "perenual";
 }
 
 /** Builds one validated v2 external definition from a local row. */
@@ -365,7 +368,9 @@ function parseExternalSpecies(
   if (entry.catalogOrigin !== "perenual") {
     return `${field("catalogOrigin")}: must be "perenual".`;
   }
-  // Allowlisted reconstruction only: nine fields, nothing else survives.
+  // Allowlisted reconstruction only: the nine entry fields plus the
+  // explicitly validated constrained baseline keys — unknown INNER keys of
+  // the careBaseline object are stripped and cannot ride into restored rows.
   return {
     id: entry.id,
     selectedPerenualId,
@@ -373,8 +378,21 @@ function parseExternalSpecies(
     botanicalName: entry.botanicalName,
     aliases: [...(entry.aliases as string[])],
     careBaseline: {
-      ...baseline,
       wateringIntervalDays: baseline.wateringIntervalDays as number,
+      ...(baseline.fertilizingIntervalDays !== undefined
+        ? { fertilizingIntervalDays: baseline.fertilizingIntervalDays as number }
+        : {}),
+      ...(baseline.repottingIntervalDays !== undefined
+        ? { repottingIntervalDays: baseline.repottingIntervalDays as number }
+        : {}),
+      ...(baseline.humidityCare !== undefined
+        ? {
+            humidityCare: baseline.humidityCare as
+              | "none"
+              | "occasionalMist"
+              | "pebble_tray",
+          }
+        : {}),
     } as SpeciesRow["careBaseline"],
     baselineOrigin: entry.baselineOrigin,
     sourceNote: entry.sourceNote,

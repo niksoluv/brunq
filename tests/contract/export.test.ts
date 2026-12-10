@@ -440,10 +440,58 @@ describe("backup v2 import (003 T039)", () => {
     const idResult = validateBackup(badId);
     expect(idResult.ok).toBe(false);
     if (!idResult.ok) expect(idResult.error).toMatch(/selectedPerenualId/);
+
+    // US3-phase-6 NIT: unknown careBaseline INNER keys are stripped during
+    // validation — they cannot ride into the restored species rows.
+    const sneaky = JSON.parse(JSON.stringify(doc));
+    sneaky.externalSpecies[0]!.careBaseline.sneakyExtra = "ride-along";
+    const sneakyResult = validateBackup(sneaky);
+    expect(sneakyResult.ok).toBe(true);
+    if (!sneakyResult.ok) throw new Error(sneakyResult.error);
+    expect(
+      (sneakyResult.document.externalSpecies![0]!.careBaseline as Record<string, unknown>)
+        .sneakyExtra,
+    ).toBeUndefined();
   });
 
-  it("stays v1-compatible: unknown slugs degrade, external-only species are cleared, settings retained", async () => {
-    await seedExternalCollection();
+  it("treats catalogOrigin-missing perenual-shaped rows as bundled (phase-6 NIT)", async () => {
+    // data-model §2 compat rule: a catalogOrigin-missing row means BUNDLED —
+    // an out-of-band row whose id merely uses the "perenual:" shape is NOT
+    // part of the external set: an import neither exports it nor deletes it.
+    await db.species.put({
+      id: "perenual:950",
+      commonName: "Out of band",
+      botanicalName: "Outofband shape",
+      aliases: [],
+      careBaseline: { wateringIntervalDays: 14 },
+      sourceNote: "Out-of-band row without a catalog origin marker.",
+      // catalogOrigin deliberately ABSENT.
+    });
+    await seedExternalCollection(); // adds a marker-bearing row too
+    const v1Doc = {
+      format: "brunq2.0-backup" as const,
+      version: 1 as const,
+      exportedAt: "2026-12-01T10:00:00.000Z",
+      plants: [
+        {
+          id: "old-bundled-2",
+          speciesId: "monstera-deliciosa",
+          addedAt: "2026-12-01",
+          activities: [
+            { type: "watering" as const, intervalDays: 7, lastCompletedAt: null, nextDueAt: "2026-12-08" },
+          ],
+          logEntries: [],
+        },
+      ],
+    };
+    await importBackup(v1Doc);
+    // The marker-bearing external-only row was deleted...
+    expect(await db.species.get("perenual:901")).toBeUndefined();
+    // ...while the out-of-band row SURVIVED (it is not external-only).
+    expect(await db.species.get("perenual:950")).not.toBeUndefined();
+  });
+
+  it("stays v1-compatible: unknown slugs degrade, external-only species are cleared, settings retained", async () => {    await seedExternalCollection();
     const v1Doc = {
       format: "brunq2.0-backup" as const,
       version: 1 as const,

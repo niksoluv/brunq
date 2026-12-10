@@ -130,9 +130,9 @@ description: "Task list for Perenual Plant Enrichment"
 
 **Purpose**: Document setup/limits, verify caching/security boundaries, run the full regression gates, and perform the opt-in live provider validation without exposing the user's key.
 
-- [ ] T042 [P] Document optional Perenual setup, personal-key warning, species/guide-only scope, offline/cache behavior, quota/eligibility limitations, and backup v2 compatibility in README.md without credentials or authenticated URLs.
-- [ ] T043 [P] Verify and assert that vite.config.ts service-worker configuration has no authenticated Perenual runtime caching and that tests/contract/perenual-adapter.test.ts proves no storage/service-worker interaction or raw credential leakage.
-- [ ] T044 Run all automated validation in specs/003-perenual-enrichment/quickstart.md using package.json scripts (full tests, typecheck, lint, build) and record results/new warnings or the absence thereof in specs/003-perenual-enrichment/quickstart.md without marking completion if any check fails.
+- [x] T042 [P] Document optional Perenual setup, personal-key warning, species/guide-only scope, offline/cache behavior, quota/eligibility limitations, and backup v2 compatibility in README.md without credentials or authenticated URLs.
+- [x] T043 [P] Verify and assert that vite.config.ts service-worker configuration has no authenticated Perenual runtime caching and that tests/contract/perenual-adapter.test.ts proves no storage/service-worker interaction or raw credential leakage.
+- [x] T044 Run all automated validation in specs/003-perenual-enrichment/quickstart.md using package.json scripts (full tests, typecheck, lint, build) and record results/new warnings or the absence thereof in specs/003-perenual-enrichment/quickstart.md without marking completion if any check fails.
 - [ ] T045 Perform the opt-in live provider gate in specs/003-perenual-enrichment/quickstart.md by entering the real key only in src/components/settings/SettingsScreen.tsx UI; verify eligible species/details/guides, authenticated browser access, and safe invalid-key behavior, keeping the feature disabled/unreleased and documenting the safe blocker in specs/003-perenual-enrichment/quickstart.md if the provider/account fails.
 
 ---

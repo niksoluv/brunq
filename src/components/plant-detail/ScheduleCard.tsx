@@ -113,66 +113,14 @@ export function ScheduleCard(props: {
     <section aria-label="Care plan">
       <Card>
         <Stack direction="column" gap={1.5}>
-          <header>
-            <Stack direction="column" gap={1}>
-              <PlantImage
-                src={props.image?.url ?? null}
-                alt={title}
-                variant="hero"
-              />
-              {props.image !== undefined ? (
-                <Typography variant="attribution">
-                  Photo: Perenual
-                  {props.image.licenseName !== undefined ||
-                  props.image.licenseUrl !== undefined ? (
-                    <>
-                      {" · "}
-                      {props.image.licenseUrl !== undefined ? (
-                        <ExternalLink
-                          href={props.image.licenseUrl}
-                          dataLicenseUrl={props.image.licenseUrl}
-                          ariaLabel={`${
-                            props.image.licenseName ?? "License"
-                          } (opens in a new tab)`}
-                        >
-                          {props.image.licenseName ?? "License"}
-                        </ExternalLink>
-                      ) : (
-                        props.image.licenseName
-                      )}
-                    </>
-                  ) : null}
-                </Typography>
-              ) : null}
-              <div>
-                <Typography variant="screenTitle">{title}</Typography>
-                {species !== null ? (
-                  <Typography variant="muted">{species.botanicalName}</Typography>
-                ) : null}
-                {props.plant.location !== undefined ? (
-                  <Typography variant="muted">
-                    Location: {props.plant.location}
-                  </Typography>
-                ) : null}
-                {generic ? (
-                  <Typography variant="muted">
-                    {GENERIC_SPECIES_LABEL} — the schedule is a conservative default.
-                    {props.plant.speciesId === null
-                      ? ""
-                      : " (This species is missing from the catalog.)"}
-                  </Typography>
-                ) : null}
-              </div>
-              {props.providerPageUrl !== undefined ? (
-                <ExternalLink
-                  href={props.providerPageUrl}
-                  ariaLabel="View on Perenual (opens in a new tab)"
-                >
-                  View on Perenual
-                </ExternalLink>
-              ) : null}
-            </Stack>
-          </header>
+          <PlantCardHeader
+            plant={props.plant}
+            species={species}
+            title={title}
+            generic={generic}
+            image={props.image}
+            providerPageUrl={props.providerPageUrl}
+          />
           {failure !== null ? (
             <Banner kind="error" role="alert">
               {failure}
@@ -193,6 +141,84 @@ export function ScheduleCard(props: {
         </Stack>
       </Card>
     </section>
+  );
+}
+
+/** The card's identity block: hero image + credit, name/botanical/location,
+ *  and the provider page link. Keeps the schedule card's render body focused
+ *  on the schedule itself. */
+function PlantCardHeader(props: {
+  plant: PlantRow;
+  species: SpeciesRow | null;
+  title: string;
+  generic: boolean;
+  image?: PerenualImage;
+  providerPageUrl?: string;
+}): React.ReactElement {
+  return (
+    <header>
+      <Stack direction="column" gap={1}>
+        <PlantImage
+          src={props.image?.url ?? null}
+          alt={props.title}
+          variant="hero"
+        />
+        {props.image !== undefined ? <PhotoCredit image={props.image} /> : null}
+        <div>
+          <Typography variant="screenTitle">{props.title}</Typography>
+          {props.species !== null ? (
+            <Typography variant="muted">{props.species.botanicalName}</Typography>
+          ) : null}
+          {props.plant.location !== undefined ? (
+            <Typography variant="muted">
+              Location: {props.plant.location}
+            </Typography>
+          ) : null}
+          {props.generic ? (
+            <Typography variant="muted">
+              {GENERIC_SPECIES_LABEL} — the schedule is a conservative default.
+              {props.plant.speciesId === null
+                ? ""
+                : " (This species is missing from the catalog.)"}
+            </Typography>
+          ) : null}
+        </div>
+        {props.providerPageUrl !== undefined ? (
+          <ExternalLink
+            href={props.providerPageUrl}
+            ariaLabel="View on Perenual (opens in a new tab)"
+          >
+            View on Perenual
+          </ExternalLink>
+        ) : null}
+      </Stack>
+    </header>
+  );
+}
+
+/** Provider photo credit: license link when a URL exists (named or
+ *  "License"), plain license text when only a name exists, provider-only
+ *  otherwise. */
+function PhotoCredit(props: { image: PerenualImage }): React.ReactElement {
+  const label = props.image.licenseName ?? "License";
+  const hasLicense =
+    props.image.licenseName !== undefined || props.image.licenseUrl !== undefined;
+  return (
+    <Typography variant="attribution">
+      Photo: Perenual
+      {hasLicense ? " · " : null}
+      {props.image.licenseUrl !== undefined ? (
+        <ExternalLink
+          href={props.image.licenseUrl}
+          dataLicenseUrl={props.image.licenseUrl}
+          ariaLabel={`${label} (opens in a new tab)`}
+        >
+          {label}
+        </ExternalLink>
+      ) : (
+        props.image.licenseName ?? null
+      )}
+    </Typography>
   );
 }
 

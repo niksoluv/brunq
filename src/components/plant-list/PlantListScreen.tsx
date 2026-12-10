@@ -1,12 +1,12 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import {
-  careInfoRepository,
   plantsRepository,
   speciesRepository,
   type PerenualImage,
   type PlantRow,
   type SpeciesRow,
 } from "../../data/repositories";
+import { loadPerenualImage } from "../../services/perenual-match";
 import { dueState, todayISO } from "../../domain/schedule";
 import {
   DUE_STATE_LABEL,
@@ -42,29 +42,20 @@ export function PlantListScreen(): React.ReactElement {
   const rows = useLiveQuery(
     async (): Promise<PlantListRow[]> => {
       const plants = await plantsRepository.list();
-      const joined: PlantListRow[] = [];
-      for (const plant of plants) {
-        const species =
-          plant.speciesId === null
-            ? undefined
-            : await speciesRepository.get(plant.speciesId);
-        const match = species?.perenual;
-        const selectedId =
-          match?.state === "matched" && typeof match.selectedId === "number"
-            ? match.selectedId
-            : undefined;
-        const snapshot =
-          species !== undefined && selectedId !== undefined
-            ? await careInfoRepository.perenualSnapshot(species.id, selectedId)
-            : undefined;
-        const image = snapshot?.payload.speciesDetails?.image;
-        joined.push({
-          plant,
-          species: species ?? null,
-          ...(image !== undefined ? { image } : {}),
-        });
-      }
-      return joined;
+      return Promise.all(
+        plants.map(async (plant): Promise<PlantListRow> => {
+          const species =
+            plant.speciesId === null
+              ? undefined
+              : await speciesRepository.get(plant.speciesId);
+          const image = await loadPerenualImage(species);
+          return {
+            plant,
+            species: species ?? null,
+            ...(image !== undefined ? { image } : {}),
+          };
+        }),
+      );
     },
     [],
     undefined,

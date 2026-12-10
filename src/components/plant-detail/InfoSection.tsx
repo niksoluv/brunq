@@ -18,6 +18,7 @@ import {
 } from "../../services/enrichment";
 import { careGuideWateringIntervalDays } from "../../services/perenual-mapping";
 import { PerenualError } from "../../services/perenual";
+import { confirmedExternalId } from "../../services/perenual-match";
 import { adjustActivity } from "../../domain/schedule";
 import { SpeciesMatchPicker } from "./SpeciesMatchPicker";
 import { Banner, Button, Card, EmptyState, Stack, Typography } from "../../design";
@@ -193,10 +194,7 @@ export function InfoSection(props: {
   );
 
   const match = species?.perenual;
-  const selectedId =
-    match?.state === "matched" && typeof match.selectedId === "number"
-      ? match.selectedId
-      : null;
+  const selectedId = confirmedExternalId(species);
 
   /** Identity-checked Perenual cache read — null means loaded-and-absent. */
   const snapshot = useLiveQuery(

@@ -13,6 +13,10 @@ import { EmptyState, Typography } from "../../design";
 import { navigate } from "../../router";
 import type { EnrichmentService } from "../../services/enrichment";
 import { perenualSpeciesPageUrl } from "../../services/perenual-links";
+import {
+  confirmedExternalId,
+  identityCheckedImage,
+} from "../../services/perenual-match";
 
 /**
  * Plant detail (US1+US3+US4): header, plan, care info/tips, plan
@@ -43,11 +47,7 @@ export function PlantDetailScreen(props: {
 
   // Identity-checked cached provider content (005): the snapshot is read only
   // while its external ID still equals the species' confirmed match.
-  const selectedId =
-    species?.perenual?.state === "matched" &&
-    typeof species.perenual.selectedId === "number"
-      ? species.perenual.selectedId
-      : null;
+  const selectedId = confirmedExternalId(species);
   const snapshot = useLiveQuery(
     async () => {
       if (species === null || species === undefined || selectedId === null) {
@@ -66,10 +66,7 @@ export function PlantDetailScreen(props: {
   // Render-time identity guard (005 FR-009): useLiveQuery retains the previous
   // result across a deps change, so an image/license is passed on only when
   // the resolved snapshot still belongs to the CURRENT confirmed identity.
-  const image =
-    selectedId !== null && snapshot?.externalSpeciesId === selectedId
-      ? snapshot.payload.speciesDetails?.image
-      : undefined;
+  const image = identityCheckedImage(snapshot, selectedId);
 
   if (plant === undefined) {
     return <Typography variant="muted">Loading…</Typography>;

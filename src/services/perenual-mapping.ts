@@ -197,9 +197,10 @@ export function mapDefaultImage(raw: unknown): PerenualImage | undefined {
   const entry = raw as Record<string, unknown>;
   const url = firstUsableImageUrl(entry, HERO_IMAGE_FIELDS);
   if (url === undefined) return undefined;
-  // The candidate sets are identical, so a usable hero URL guarantees a
-  // usable thumbnail URL.
-  const thumbnailUrl = firstUsableImageUrl(entry, THUMBNAIL_IMAGE_FIELDS)!;
+  // Independent field orders, but the same candidate set: fall back to the
+  // hero URL if a future edit ever makes the thumbnail order narrower.
+  const thumbnailUrl =
+    firstUsableImageUrl(entry, THUMBNAIL_IMAGE_FIELDS) ?? url;
   const licenseName =
     typeof entry.license_name === "string" &&
     entry.license_name.trim().length > 0

@@ -113,10 +113,27 @@ export interface CareLogRow {
 }
 
 /**
+ * Normalized provider image (005 data-model.md §PerenualImage): only the two
+ * sizes the UI renders plus optional license metadata. The object exists only
+ * when at least one usable `https:` image URL was found; raw provider image
+ * objects are never persisted.
+ */
+export interface PerenualImage {
+  /** Hero size: regular → medium → small → original → thumbnail. */
+  url: string;
+  /** List size: thumbnail → small → regular → medium → original. */
+  thumbnailUrl: string;
+  /** Trimmed non-empty provider `license_name`; absent when missing/blank. */
+  licenseName?: string;
+  /** Credential-free `https:` provider `license_url`; absent when invalid. */
+  licenseUrl?: string;
+}
+
+/**
  * Validated Perenual species details ready for display (data-model.md §3).
- * Remote image/HTML fields are ignored; raw provider responses are never
- * persisted. `wateringIntervalDays` exists only for a structured
- * watering benchmark with unit "days" and one integer value 1–120.
+ * Remote HTML fields are ignored; raw provider responses are never persisted.
+ * `wateringIntervalDays` exists only for a structured watering benchmark
+ * with unit "days" and one integer value 1–120.
  */
 export interface PerenualSpeciesDetails {
   externalId: number;
@@ -134,6 +151,9 @@ export interface PerenualSpeciesDetails {
   careLevel?: string;
   /** Exact integer 1–120; ranges/prose/other units produce no interval. */
   wateringIntervalDays?: number;
+  /** Optional normalized provider image (005); absent means "no image" and
+   *  never invalidates the rest of the details. */
+  image?: PerenualImage;
 }
 
 /**

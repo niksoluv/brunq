@@ -1,27 +1,79 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { plantsRepository, type PlantRow } from "../../data/repositories";
+import {
+  careInfoRepository,
+  plantsRepository,
+  speciesRepository,
+  type PerenualImage,
+  type PlantRow,
+  type SpeciesRow,
+} from "../../data/repositories";
 import { dueState, todayISO } from "../../domain/schedule";
 import {
   DUE_STATE_LABEL,
   plantTitle,
   speciesLabel,
 } from "../shared/labels";
-import { Card, EmptyState, StatusPill, Typography } from "../../design";
+import {
+  Card,
+  EmptyState,
+  PlantImage,
+  Stack,
+  StatusPill,
+  Typography,
+} from "../../design";
 import { navigate } from "../../router";
 
-/** Plant collection (US1). Newest-oldest irrelevant here: stable sort by
- *  name, then addedAt, so the list never jumps while using the app. */
+/**
+ * One plants-list display row (005 data-model.md "Read models → Plant list
+ * row"): the plant, its species, and the thumbnail from the species'
+ * IDENTITY-CHECKED cached provider snapshot. Nothing here performs a request
+ * on render.
+ */
+interface PlantListRow {
+  plant: PlantRow;
+  species: SpeciesRow | null;
+  image?: PerenualImage;
+}
+
+/** Plant collection (US1). Stable sort by addedAt/name/id so the list never
+ *  jumps while using the app. The single live read joins plants → species →
+ *  identity-checked snapshot (005 contracts/plant-imagery-ui.md §5). */
 export function PlantListScreen(): React.ReactElement {
-  const plants = useLiveQuery(
-    async () => plantsRepository.list(),
+  const rows = useLiveQuery(
+    async (): Promise<PlantListRow[]> => {
+      const plants = await plantsRepository.list();
+      const joined: PlantListRow[] = [];
+      for (const plant of plants) {
+        const species =
+          plant.speciesId === null
+            ? undefined
+            : await speciesRepository.get(plant.speciesId);
+        const match = species?.perenual;
+        const selectedId =
+          match?.state === "matched" && typeof match.selectedId === "number"
+            ? match.selectedId
+            : undefined;
+        const snapshot =
+          species !== undefined && selectedId !== undefined
+            ? await careInfoRepository.perenualSnapshot(species.id, selectedId)
+            : undefined;
+        const image = snapshot?.payload.speciesDetails?.image;
+        joined.push({
+          plant,
+          species: species ?? null,
+          ...(image !== undefined ? { image } : {}),
+        });
+      }
+      return joined;
+    },
     [],
     undefined,
   );
 
-  if (plants === undefined) {
+  if (rows === undefined) {
     return <Typography variant="muted">Loading plants…</Typography>;
   }
-  if (plants.length === 0) {
+  if (rows.length === 0) {
     return (
       <EmptyState
         message="No plants yet."
@@ -31,19 +83,23 @@ export function PlantListScreen(): React.ReactElement {
     );
   }
 
-  const sorted = [...plants].sort(comparePlants);
+  const sorted = [...rows].sort((a, b) => comparePlants(a.plant, b.plant));
   return (
     <>
       <Typography variant="screenTitle">My plants</Typography>
-      {sorted.map((plant) => (
-        <PlantCard key={plant.id} plant={plant} />
+      {sorted.map((row) => (
+        <PlantCard key={row.plant.id} row={row} />
       ))}
     </>
   );
 }
 
-function PlantCard(props: { plant: PlantRow }): React.ReactElement {
-  const plant = props.plant;
+function PlantCard(props: { row: PlantListRow }): React.ReactElement {
+  const plant = props.row.plant;
+  // Visible text and the card's accessible name stay exactly as before 005.
+  // The species in the read model feeds the image join and, for an unnamed
+  // plant, the thumbnail's accessible name (FR-004).
+  const title = plantTitle(plant);
   const today = todayISO();
   const nextWatering = plant.activities.find((a) => a.type === "watering");
   const badge =
@@ -58,7 +114,7 @@ function PlantCard(props: { plant: PlantRow }): React.ReactElement {
       <div
         role="button"
         tabIndex={0}
-        aria-label={`Open ${plantTitle(plant)}`}
+        aria-label={`Open ${title}`}
         onClick={() => navigate(`/plant/${encodeURIComponent(plant.id)}`)}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
@@ -67,14 +123,26 @@ function PlantCard(props: { plant: PlantRow }): React.ReactElement {
         }}
         style={{ cursor: "pointer" }}
       >
-        <Typography variant="cardTitle">{plantTitle(plant)}</Typography>
-        <Typography variant="muted">{speciesLabel(plant)}</Typography>
-        {nextWatering !== undefined && badge !== undefined ? (
-          <Typography variant="muted">
-            <StatusPill state={badgeState!} label={badge} />{" "}
-            Next watering: {nextWatering.nextDueAt}
-          </Typography>
-        ) : null}
+        <Stack gap={1.5}>
+          <PlantImage
+            src={props.row.image?.thumbnailUrl ?? null}
+            alt={plantTitle(plant, props.row.species)}
+            variant="thumbnail"
+          />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <Typography variant="cardTitle">{title}</Typography>
+            <Typography variant="muted">{speciesLabel(plant)}</Typography>
+            {nextWatering !== undefined && badge !== undefined ? (
+              <Typography variant="muted">
+                <StatusPill state={badgeState!} label={badge} />{" "}
+                Next watering: {nextWatering.nextDueAt}
+              </Typography>
+            ) : null}
+            {props.row.image !== undefined ? (
+              <Typography variant="attribution">Photo: Perenual</Typography>
+            ) : null}
+          </div>
+        </Stack>
       </div>
     </Card>
   );

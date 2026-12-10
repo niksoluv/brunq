@@ -3,6 +3,7 @@ import {
   completeCareActivity,
   plantsRepository,
   type ActivityType,
+  type PerenualImage,
   type PlantActivityRow,
   type PlantRow,
   type SpeciesRow,
@@ -20,6 +21,8 @@ import {
   Banner,
   Button,
   Card,
+  ExternalLink,
+  PlantImage,
   Stack,
   StatusPill,
   TextField,
@@ -56,6 +59,10 @@ export type SaveActivities = (
 export function ScheduleCard(props: {
   plant: PlantRow;
   species?: SpeciesRow | null;
+  /** Identity-checked cached provider image (005); absent → placeholder. */
+  image?: PerenualImage;
+  /** Derived public species page, present only for a confirmed match (005). */
+  providerPageUrl?: string;
   /** Injectable completion seam (defaults to the real one-action contract;
    *  tests use it to force in-flight and failure states deterministically). */
   complete?: typeof completeCareActivity;
@@ -107,23 +114,64 @@ export function ScheduleCard(props: {
       <Card>
         <Stack direction="column" gap={1.5}>
           <header>
-            <Typography variant="screenTitle">{title}</Typography>
-            {species !== null ? (
-              <Typography variant="muted">{species.botanicalName}</Typography>
-            ) : null}
-            {props.plant.location !== undefined ? (
-              <Typography variant="muted">
-                Location: {props.plant.location}
-              </Typography>
-            ) : null}
-            {generic ? (
-              <Typography variant="muted">
-                {GENERIC_SPECIES_LABEL} — the schedule is a conservative default.
-                {props.plant.speciesId === null
-                  ? ""
-                  : " (This species is missing from the catalog.)"}
-              </Typography>
-            ) : null}
+            <Stack direction="column" gap={1}>
+              <PlantImage
+                src={props.image?.url ?? null}
+                alt={title}
+                variant="hero"
+              />
+              {props.image !== undefined ? (
+                <Typography variant="attribution">
+                  Photo: Perenual
+                  {props.image.licenseName !== undefined ||
+                  props.image.licenseUrl !== undefined ? (
+                    <>
+                      {" · "}
+                      {props.image.licenseUrl !== undefined ? (
+                        <ExternalLink
+                          href={props.image.licenseUrl}
+                          dataLicenseUrl={props.image.licenseUrl}
+                          ariaLabel={`${
+                            props.image.licenseName ?? "License"
+                          } (opens in a new tab)`}
+                        >
+                          {props.image.licenseName ?? "License"}
+                        </ExternalLink>
+                      ) : (
+                        props.image.licenseName
+                      )}
+                    </>
+                  ) : null}
+                </Typography>
+              ) : null}
+              <div>
+                <Typography variant="screenTitle">{title}</Typography>
+                {species !== null ? (
+                  <Typography variant="muted">{species.botanicalName}</Typography>
+                ) : null}
+                {props.plant.location !== undefined ? (
+                  <Typography variant="muted">
+                    Location: {props.plant.location}
+                  </Typography>
+                ) : null}
+                {generic ? (
+                  <Typography variant="muted">
+                    {GENERIC_SPECIES_LABEL} — the schedule is a conservative default.
+                    {props.plant.speciesId === null
+                      ? ""
+                      : " (This species is missing from the catalog.)"}
+                  </Typography>
+                ) : null}
+              </div>
+              {props.providerPageUrl !== undefined ? (
+                <ExternalLink
+                  href={props.providerPageUrl}
+                  ariaLabel="View on Perenual (opens in a new tab)"
+                >
+                  View on Perenual
+                </ExternalLink>
+              ) : null}
+            </Stack>
           </header>
           {failure !== null ? (
             <Banner kind="error" role="alert">

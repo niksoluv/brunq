@@ -57,8 +57,16 @@ and care-guide sections from [Perenual](https://www.perenual.com/). This is
 - Species overview fields and care-guide **sections in plain text**, shown
   beside the bundled advice with source, public provider link, and the
   original retrieval time.
-- **No photos, no FAQ, no pest/disease databases, no photo identification**
-  — these are deliberately out of scope of feature 003 and are not planned.
+- **Plant photos and provider links** (feature 005): a confirmed match's
+  cached Perenual photo appears as a thumbnail on the plants page and as a
+  hero image on the plant's info page, with a visible `Photo: Perenual` credit
+  and the license name/link whenever the provider supplies one. The info page
+  also offers a `View on Perenual` link to the public species page, opened in
+  a new tab. Images are read only from already-cached, identity-checked
+  provider content (no provider API request on render), remain excluded from backups, and
+  fall back to a neutral "no photo" placeholder when missing or broken.
+- **No FAQ, no pest/disease databases, no photo identification**
+  — these are deliberately out of scope and are not planned.
 - Bundled species are matched to Perenual by botanical identity; an exact
   unambiguous match is applied automatically, several possible matches are
   offered as a picker whose choice is remembered, and a no-match keeps the

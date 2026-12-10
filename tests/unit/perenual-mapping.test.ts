@@ -9,6 +9,7 @@ import {
   careGuideWateringIntervalDays,
   exactWateringIntervalDays,
   findExternalDuplicate,
+  mapDefaultImage,
   mapSpeciesDetails,
   normalizeBotanical,
   parseCareGuidePage,
@@ -188,6 +189,259 @@ describe("mapSpeciesDetails (data-model §3 PerenualSpeciesDetails)", () => {
     expect(() => mapSpeciesDetails(speciesDetailsBadId, 101)).toThrow();
     expect(() => mapSpeciesDetails(speciesDetailsNoScientificName, 101)).toThrow();
     expect(() => mapSpeciesDetails(speciesDetailsNonObject, 101)).toThrow();
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* 005 T002 — default_image normalization (contracts/perenual-images §2) */
+/* ------------------------------------------------------------------ */
+
+const imageDetails = {
+  id: 101,
+  common_name: "Violet Starbloom",
+  scientific_name: ["Starbloom violacea"],
+};
+
+/** Synthetic provider-shaped default_image; every documented field present. */
+function defaultImage(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    image_id: 9001,
+    license: 5,
+    license_name: "CC BY-SA 4.0",
+    license_url: "https://licenses.invalid/by-sa/4.0",
+    original_url: "https://images.invalid/original.jpg",
+    regular_url: "https://images.invalid/regular.jpg",
+    medium_url: "https://images.invalid/medium.jpg",
+    small_url: "https://images.invalid/small.jpg",
+    thumbnail: "https://images.invalid/thumbnail.jpg",
+    ...overrides,
+  };
+}
+
+function detailsWith(image: unknown): unknown {
+  return { ...imageDetails, default_image: image };
+}
+
+describe("mapDefaultImage — hero/thumbnail variant chains (005 contract §2)", () => {
+  it("prefers regular_url for the hero and thumbnail for the list", () => {
+    expect(mapDefaultImage(defaultImage())).toEqual({
+      url: "https://images.invalid/regular.jpg",
+      thumbnailUrl: "https://images.invalid/thumbnail.jpg",
+      licenseName: "CC BY-SA 4.0",
+      licenseUrl: "https://licenses.invalid/by-sa/4.0",
+    });
+  });
+
+  it("falls back through the documented hero chain", () => {
+    expect(
+      mapDefaultImage(defaultImage({ regular_url: undefined }))?.url,
+    ).toBe("https://images.invalid/medium.jpg");
+    expect(
+      mapDefaultImage(
+        defaultImage({ regular_url: undefined, medium_url: undefined }),
+      )?.url,
+    ).toBe("https://images.invalid/small.jpg");
+    expect(
+      mapDefaultImage(
+        defaultImage({
+          regular_url: undefined,
+          medium_url: undefined,
+          small_url: undefined,
+        }),
+      )?.url,
+    ).toBe("https://images.invalid/original.jpg");
+    expect(
+      mapDefaultImage(
+        defaultImage({
+          regular_url: undefined,
+          medium_url: undefined,
+          small_url: undefined,
+          original_url: undefined,
+        }),
+      )?.url,
+    ).toBe("https://images.invalid/thumbnail.jpg");
+  });
+
+  it("falls back through the documented thumbnail chain", () => {
+    expect(
+      mapDefaultImage(defaultImage({ thumbnail: undefined }))?.thumbnailUrl,
+    ).toBe("https://images.invalid/small.jpg");
+    expect(
+      mapDefaultImage(
+        defaultImage({ thumbnail: undefined, small_url: undefined }),
+      )?.thumbnailUrl,
+    ).toBe("https://images.invalid/regular.jpg");
+    expect(
+      mapDefaultImage(
+        defaultImage({
+          thumbnail: undefined,
+          small_url: undefined,
+          regular_url: undefined,
+        }),
+      )?.thumbnailUrl,
+    ).toBe("https://images.invalid/medium.jpg");
+    expect(
+      mapDefaultImage(
+        defaultImage({
+          thumbnail: undefined,
+          small_url: undefined,
+          regular_url: undefined,
+          medium_url: undefined,
+        }),
+      )?.thumbnailUrl,
+    ).toBe("https://images.invalid/original.jpg");
+  });
+
+  it("stores only the normalized shape, never raw provider fields", () => {
+    const image = mapDefaultImage(defaultImage())!;
+    expect(Object.keys(image).sort()).toEqual([
+      "licenseName",
+      "licenseUrl",
+      "thumbnailUrl",
+      "url",
+    ]);
+  });
+});
+
+describe("mapDefaultImage — URL validation (005 contract §2)", () => {
+  it("skips non-https, credential-bearing, and invalid URLs to the next candidate", () => {
+    const invalidRegular = [
+      "http://images.invalid/regular.jpg",
+      "https://user:pass@images.invalid/regular.jpg",
+      "https://user@images.invalid/regular.jpg",
+      "not-a-url",
+      "",
+      "   ",
+      "data:image/png;base64,AAAA",
+    ];
+    for (const bad of invalidRegular) {
+      expect(
+        mapDefaultImage(defaultImage({ regular_url: bad }))?.url,
+        bad,
+      ).toBe("https://images.invalid/medium.jpg");
+    }
+    expect(
+      mapDefaultImage(
+        defaultImage({
+          regular_url: "http://images.invalid/regular.jpg",
+          medium_url: "https://user:pass@images.invalid/medium.jpg",
+        }),
+      )?.url,
+    ).toBe("https://images.invalid/small.jpg");
+  });
+
+  it("applies the same rules to every thumbnail candidate", () => {
+    expect(
+      mapDefaultImage(
+        defaultImage({ thumbnail: "http://images.invalid/thumbnail.jpg" }),
+      )?.thumbnailUrl,
+    ).toBe("https://images.invalid/small.jpg");
+  });
+
+  it("returns no image when no candidate is a usable https URL", () => {
+    const allBad = defaultImage({
+      original_url: "http://images.invalid/original.jpg",
+      regular_url: "https://user:pass@images.invalid/regular.jpg",
+      medium_url: "not-a-url",
+      small_url: "",
+      thumbnail: null,
+    });
+    expect(mapDefaultImage(allBad)).toBeUndefined();
+    const details = mapSpeciesDetails(detailsWith(allBad), 101);
+    expect(details.image).toBeUndefined();
+    expect(details.externalId).toBe(101);
+    expect(details.commonName).toBe("Violet Starbloom");
+  });
+});
+
+describe("mapDefaultImage — license metadata (005 contract §2)", () => {
+  it("keeps a non-empty trimmed license name", () => {
+    expect(
+      mapDefaultImage(defaultImage({ license_name: "  CC BY 4.0  " }))
+        ?.licenseName,
+    ).toBe("CC BY 4.0");
+  });
+
+  it("omits blank, non-string, and missing license names", () => {
+    for (const value of ["", "   ", null, 42, undefined]) {
+      const image = mapDefaultImage(defaultImage({ license_name: value }));
+      expect(image?.licenseName, String(value)).toBeUndefined();
+      // A license name problem never costs the image itself.
+      expect(image?.url).toBe("https://images.invalid/regular.jpg");
+    }
+  });
+
+  it("omits invalid license URLs and keeps a valid one", () => {
+    for (const value of [
+      "http://licenses.invalid/by",
+      "https://user:pass@licenses.invalid/by",
+      "not-a-url",
+      "",
+      null,
+    ]) {
+      expect(
+        mapDefaultImage(defaultImage({ license_url: value }))?.licenseUrl,
+        String(value),
+      ).toBeUndefined();
+    }
+    expect(
+      mapDefaultImage(defaultImage({ license_url: "https://licenses.invalid/x" }))
+        ?.licenseUrl,
+    ).toBe("https://licenses.invalid/x");
+  });
+
+  it("keeps name and URL independent of each other", () => {
+    expect(
+      mapDefaultImage(
+        defaultImage({ license_name: null, license_url: "https://licenses.invalid/x" }),
+      ),
+    ).toEqual({
+      url: "https://images.invalid/regular.jpg",
+      thumbnailUrl: "https://images.invalid/thumbnail.jpg",
+      licenseUrl: "https://licenses.invalid/x",
+    });
+    expect(
+      mapDefaultImage(defaultImage({ license_url: "http://licenses.invalid/x" })),
+    ).toEqual({
+      url: "https://images.invalid/regular.jpg",
+      thumbnailUrl: "https://images.invalid/thumbnail.jpg",
+      licenseName: "CC BY-SA 4.0",
+    });
+  });
+});
+
+describe("mapDefaultImage — malformed image data never breaks details (005)", () => {
+  it.each([undefined, null, "text", 42, [], true])(
+    "returns undefined for %s",
+    (value) => {
+      expect(() => mapDefaultImage(value)).not.toThrow();
+      expect(mapDefaultImage(value)).toBeUndefined();
+    },
+  );
+
+  it("keeps the remaining details valid for every malformed image", () => {
+    for (const value of [undefined, null, "text", 42, [], true, {}]) {
+      const details = mapSpeciesDetails(
+        { ...imageDetails, default_image: value },
+        101,
+      );
+      expect(details.externalId).toBe(101);
+      expect(details.commonName).toBe("Violet Starbloom");
+      expect(details.image).toBeUndefined();
+    }
+  });
+
+  it("attaches the image to details without disturbing other fields", () => {
+    const details = mapSpeciesDetails(detailsWith(defaultImage()), 101);
+    expect(details.image).toEqual({
+      url: "https://images.invalid/regular.jpg",
+      thumbnailUrl: "https://images.invalid/thumbnail.jpg",
+      licenseName: "CC BY-SA 4.0",
+      licenseUrl: "https://licenses.invalid/by-sa/4.0",
+    });
+    expect(details.scientificNames).toEqual(["Starbloom violacea"]);
   });
 });
 

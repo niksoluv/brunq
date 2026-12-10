@@ -37,6 +37,7 @@ export type {
   CareLogRow,
   EnrichmentStatus,
   ExternalSpeciesSummary,
+  PerenualImage,
   PerenualMatch,
   PerenualMatchedBy,
   PerenualMatchState,

@@ -32,3 +32,5 @@ export {
 } from "./activityColor";
 export { ActivityIcon } from "./atoms/ActivityIcon";
 export { ActivityAction } from "./atoms/ActivityAction";
+export { PlantImage, type PlantImageProps } from "./atoms/PlantImage";
+export { ExternalLink, type ExternalLinkProps } from "./atoms/ExternalLink";

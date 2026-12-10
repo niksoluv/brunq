@@ -342,6 +342,67 @@ describe("backup v2 export (003 T039, storage-export.md)", () => {
   });
 });
 
+/* ------------------------------------------------------------------ */
+/* 005 T023 — provider images/license stay out of backups              */
+/* ------------------------------------------------------------------ */
+
+describe("backup v2 excludes cached provider images (005, FR-011)", () => {
+  it("never exports image URLs or license metadata from the snapshot", async () => {
+    await seedExternalCollection();
+    await db.careInfo.put({
+      id: "perenual:901::perenual",
+      speciesId: "perenual:901",
+      sourceId: "perenual",
+      sourceName: "Perenual",
+      sourceUrl: "https://www.perenual.com/",
+      fetchedAt: "2026-12-12T09:00:00.000Z",
+      externalSpeciesId: 901,
+      payload: {
+        tips: [],
+        speciesDetails: {
+          externalId: 901,
+          commonName: "Window Monstera",
+          scientificNames: ["Monstera deliciosa"],
+          image: {
+            url: "https://images.invalid/window-monstera-hero.jpg",
+            thumbnailUrl: "https://images.invalid/window-monstera-thumb.jpg",
+            licenseName: "CC BY-SA 4.0",
+            licenseUrl: "https://licenses.invalid/by-sa/4.0",
+          },
+        },
+        careGuides: [],
+      },
+    });
+
+    const doc = await exportCollection();
+    const json = JSON.stringify(doc);
+    expect(json).not.toContain("images.invalid");
+    expect(json).not.toContain("licenses.invalid");
+    expect(json).not.toContain("CC BY-SA");
+    expect(json).not.toContain("licenseName");
+    expect(json).not.toContain("licenseUrl");
+    expect(json).not.toContain("thumbnailUrl");
+    // Cached snapshots remain excluded as a whole.
+    expect(json).not.toContain("speciesDetails");
+    expect(json).not.toContain("careGuides");
+
+    // The portable species definition is unchanged: no image fields at all.
+    expect(doc.externalSpecies).toHaveLength(1);
+    expect(Object.keys(doc.externalSpecies![0]!).sort()).toEqual([
+      "aliases",
+      "baselineOrigin",
+      "botanicalName",
+      "careBaseline",
+      "catalogOrigin",
+      "commonName",
+      "id",
+      "selectedPerenualId",
+      "sourceNote",
+    ]);
+    expect(validateBackup(doc).ok).toBe(true);
+  });
+});
+
 describe("backup v2 import (003 T039)", () => {
   it("round-trips external species, plants, and schedules; keeps bundled records and settings", async () => {
     await seedExternalCollection();

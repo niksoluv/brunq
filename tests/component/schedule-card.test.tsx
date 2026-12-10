@@ -2,7 +2,7 @@
 // mapping): the leading ScheduleCard's identity header and schedule rows.
 // US2 appends the action-rail behaviour below the US1 describes.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { addDays, format, parseISO } from "date-fns";
 import { ScheduleCard } from "../../src/components/plant-detail/ScheduleCard";
@@ -11,12 +11,14 @@ import {
   completeCareActivity,
   db,
   plantsRepository,
+  type PerenualImage,
   type PlantRow,
   type SpeciesRow,
 } from "../../src/data/repositories";
 import { todayISO } from "../../src/domain/schedule";
 import { ACTIVITY_LABEL } from "../../src/components/shared/labels";
 import { ACTIVITY_DATE_COLOR } from "../../src/design";
+import { perenualSpeciesPageUrl } from "../../src/services/perenual-links";
 
 const today = todayISO();
 const yesterday = format(addDays(parseISO(`${today}T12:00:00`), -1), "yyyy-MM-dd");
@@ -269,6 +271,211 @@ describe("ScheduleCard action rail (US2: FR-005..FR-008)", () => {
         screen.queryByText(/Could not record the Watering completion/),
       ).not.toBeInTheDocument(),
     );
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* 005 US2 — hero image and provider/license credit                    */
+/* ------------------------------------------------------------------ */
+
+const heroImage: PerenualImage = {
+  url: "https://images.invalid/big-monstera-hero.jpg",
+  thumbnailUrl: "https://images.invalid/big-monstera-thumb.jpg",
+  licenseName: "CC BY-SA 4.0",
+  licenseUrl: "https://licenses.invalid/by-sa/4.0",
+};
+
+describe("ScheduleCard hero image and credit (005 US2)", () => {
+  it("renders the hero image with the plant name as its accessible description", () => {
+    render(
+      <ScheduleCard plant={plant} species={species} image={heroImage} />,
+    );
+    const hero = screen.getByRole("img", { name: "Big monstera" });
+    expect(hero).toHaveAttribute("src", heroImage.url);
+    expect(hero.dataset["imageState"]).toBe("image");
+    expect(hero).toHaveAttribute("loading", "lazy");
+    expect(hero).toHaveAttribute("referrerpolicy", "no-referrer");
+  });
+
+  it("places the hero above the existing identity block", () => {
+    render(
+      <ScheduleCard plant={plant} species={species} image={heroImage} />,
+    );
+    const hero = screen.getByRole("img", { name: "Big monstera" });
+    const title = screen.getByText("Big monstera");
+    expect(
+      hero.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("credits the provider and links the license when name and URL exist", () => {
+    render(
+      <ScheduleCard plant={plant} species={species} image={heroImage} />,
+    );
+    expect(screen.getByText(/Photo: Perenual/)).toBeInTheDocument();
+    const license = screen.getByRole("link", {
+      name: "CC BY-SA 4.0 (opens in a new tab)",
+    });
+    expect(license).toHaveTextContent("CC BY-SA 4.0");
+    expect(license).toHaveAttribute("href", heroImage.licenseUrl);
+    expect(license.dataset["licenseUrl"]).toBe(heroImage.licenseUrl);
+    expect(license).toHaveAttribute("target", "_blank");
+    expect(license).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("shows a name-only license as plain text without a link", () => {
+    render(
+      <ScheduleCard
+        plant={plant}
+        species={species}
+        image={{
+          url: heroImage.url,
+          thumbnailUrl: heroImage.thumbnailUrl,
+          licenseName: "CC BY-SA 4.0",
+        }}
+      />,
+    );
+    expect(screen.getByText(/Photo: Perenual/)).toBeInTheDocument();
+    expect(screen.getByText(/CC BY-SA 4\.0/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /CC BY-SA 4.0/ }),
+    ).not.toBeInTheDocument();
+    expect(document.querySelector("[data-license-url]")).toBeNull();
+  });
+
+  it("links a URL-only license with the visible fallback label", () => {
+    render(
+      <ScheduleCard
+        plant={plant}
+        species={species}
+        image={{
+          url: heroImage.url,
+          thumbnailUrl: heroImage.thumbnailUrl,
+          licenseUrl: "https://licenses.invalid/by-sa/4.0",
+        }}
+      />,
+    );
+    expect(screen.getByText(/Photo: Perenual/)).toBeInTheDocument();
+    const license = screen.getByRole("link", {
+      name: "License (opens in a new tab)",
+    });
+    expect(license).toHaveTextContent("License");
+    expect(license).toHaveAttribute("href", "https://licenses.invalid/by-sa/4.0");
+    expect(license.dataset["licenseUrl"]).toBe(
+      "https://licenses.invalid/by-sa/4.0",
+    );
+  });
+
+  it("credits the provider only when license metadata is absent", () => {
+    render(
+      <ScheduleCard
+        plant={plant}
+        species={species}
+        image={{ url: heroImage.url, thumbnailUrl: heroImage.thumbnailUrl }}
+      />,
+    );
+    expect(screen.getByText(/Photo: Perenual/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /CC BY-SA 4.0/ }),
+    ).not.toBeInTheDocument();
+    expect(document.querySelector("[data-license-url]")).toBeNull();
+  });
+
+  it("shows the placeholder and no credit when no image is available", () => {
+    const { container } = render(<ScheduleCard plant={plant} species={species} />);
+    expect(
+      screen.getByRole("img", { name: /Big monstera — no photo available/ }).dataset[
+        "imageState"
+      ],
+    ).toBe("placeholder");
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.queryByText(/Photo: Perenual/)).not.toBeInTheDocument();
+  });
+
+  it("swaps to the placeholder on a load error while the schedule stays intact", () => {
+    const { container } = render(
+      <ScheduleCard plant={plant} species={species} image={heroImage} />,
+    );
+    fireEvent.error(screen.getByRole("img", { name: "Big monstera" }));
+
+    expect(container.querySelector("img")).toBeNull();
+    expect(
+      screen.getByRole("img", { name: /no photo available/ }).dataset["imageState"],
+    ).toBe("placeholder");
+    // The schedule rows and their actions are unaffected.
+    expect(screen.getByText("Watering")).toBeInTheDocument();
+    expect(screen.getByText(/Every 7 days/)).toBeInTheDocument();
+    expect(screen.getByText(yesterday)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Complete Watering for Big monstera" }),
+    ).toBeInTheDocument();
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* 005 US3 — public Perenual plant-page link                           */
+/* ------------------------------------------------------------------ */
+
+describe("ScheduleCard provider page link (005 US3)", () => {
+  const providerPageUrl = perenualSpeciesPageUrl(2963)!;
+
+  it("shows a visible View on Perenual link for a confirmed match", () => {
+    render(
+      <ScheduleCard
+        plant={plant}
+        species={species}
+        image={heroImage}
+        providerPageUrl={providerPageUrl}
+      />,
+    );
+    const link = screen.getByRole("link", { name: /View on Perenual/ });
+    expect(link).toBeVisible();
+    expect(link).toHaveTextContent("View on Perenual");
+    expect(link).toHaveAttribute("href", providerPageUrl);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(link.dataset["external"]).toBe("true");
+  });
+
+  it("names the new-tab behavior in the accessible name", () => {
+    render(
+      <ScheduleCard
+        plant={plant}
+        species={species}
+        providerPageUrl={providerPageUrl}
+      />,
+    );
+    expect(
+      screen.getByRole("link", {
+        name: "View on Perenual (opens in a new tab)",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("never carries a credential, a query key, or an API path", () => {
+    render(
+      <ScheduleCard
+        plant={plant}
+        species={species}
+        providerPageUrl={providerPageUrl}
+      />,
+    );
+    const href = screen
+      .getByRole("link", { name: /View on Perenual/ })
+      .getAttribute("href")!;
+    expect(href).toBe(
+      "https://perenual.com/plant-species-database-search-finder/species/2963",
+    );
+    expect(href).not.toContain("key=");
+    expect(href).not.toContain("/api/");
+    expect(href).not.toContain("@");
+  });
+
+  it("shows no provider link without a confirmed match", () => {
+    render(<ScheduleCard plant={plant} species={species} image={heroImage} />);
+    expect(
+      screen.queryByRole("link", { name: /View on Perenual/ }),
+    ).not.toBeInTheDocument();
   });
 });
 

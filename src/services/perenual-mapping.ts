@@ -9,11 +9,14 @@
  *
  * The layer is pure: no fetch, no persistence, no timestamps, and no logging —
  * thrown messages name only the failing field path, never provider content,
- * and unknown provider fields (images, filters) are dropped.
+ * and unknown provider fields (other images, filters) are dropped. The one
+ * exception is the 005 `default_image`: it is validated and normalized into
+ * `PerenualImage` at this boundary and can never throw.
  */
 import type {
   CareGuideSection,
   ExternalSpeciesSummary,
+  PerenualImage,
   PerenualSpeciesDetails,
 } from "../data/db";
 
@@ -128,6 +131,89 @@ function optionalNameList(value: unknown, where: string): string[] | undefined {
   return names.length === 0 ? undefined : names;
 }
 
+/* ------------------------------------------------------------------ */
+/* provider image normalization (005 contracts/perenual-images.md §2)  */
+/* ------------------------------------------------------------------ */
+
+/** Hero preference: regular → medium → small → original → thumbnail. */
+const HERO_IMAGE_FIELDS = [
+  "regular_url",
+  "medium_url",
+  "small_url",
+  "original_url",
+  "thumbnail",
+] as const;
+
+/** List preference: thumbnail → small → regular → medium → original. */
+const THUMBNAIL_IMAGE_FIELDS = [
+  "thumbnail",
+  "small_url",
+  "regular_url",
+  "medium_url",
+  "original_url",
+] as const;
+
+/**
+ * Accepts only an absolute `https:` URL with a host and no embedded
+ * username/password. Returns the normalized URL or undefined (never throws).
+ */
+function absoluteHttpsUrl(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== "https:") return undefined;
+  if (parsed.hostname.length === 0) return undefined;
+  if (parsed.username.length > 0 || parsed.password.length > 0) return undefined;
+  return parsed.toString();
+}
+
+function firstUsableImageUrl(
+  entry: Record<string, unknown>,
+  fields: readonly string[],
+): string | undefined {
+  for (const field of fields) {
+    const url = absoluteHttpsUrl(entry[field]);
+    if (url !== undefined) return url;
+  }
+  return undefined;
+}
+
+/**
+ * Normalizes the v2 species-details `default_image` object into the stored
+ * value object. Missing, null, or malformed data means "no image" — this
+ * function never throws for image problems and never emits raw provider
+ * fields. Only the documented `default_image` object is read.
+ */
+export function mapDefaultImage(raw: unknown): PerenualImage | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return undefined;
+  }
+  const entry = raw as Record<string, unknown>;
+  const url = firstUsableImageUrl(entry, HERO_IMAGE_FIELDS);
+  if (url === undefined) return undefined;
+  // The candidate sets are identical, so a usable hero URL guarantees a
+  // usable thumbnail URL.
+  const thumbnailUrl = firstUsableImageUrl(entry, THUMBNAIL_IMAGE_FIELDS)!;
+  const licenseName =
+    typeof entry.license_name === "string" &&
+    entry.license_name.trim().length > 0
+      ? entry.license_name.trim()
+      : undefined;
+  const licenseUrl = absoluteHttpsUrl(entry.license_url);
+  return {
+    url,
+    thumbnailUrl,
+    ...(licenseName !== undefined ? { licenseName } : {}),
+    ...(licenseUrl !== undefined ? { licenseUrl } : {}),
+  };
+}
+
 function paginationFields(
   envelope: Record<string, unknown>,
   where: string,
@@ -211,6 +297,8 @@ export function mapSpeciesDetails(
   const description = text("description");
   const careLevel = text("care_level");
   const exactInterval = exactWateringIntervalDays(entry.watering_general_benchmark);
+  // Optional image (005): a provider image problem never invalidates details.
+  const image = mapDefaultImage(entry.default_image);
   return {
     externalId,
     commonName: asNonEmptyString(
@@ -230,6 +318,7 @@ export function mapSpeciesDetails(
     ...(description !== undefined ? { description } : {}),
     ...(careLevel !== undefined ? { careLevel } : {}),
     ...(exactInterval !== undefined ? { wateringIntervalDays: exactInterval } : {}),
+    ...(image !== undefined ? { image } : {}),
   };
 }
 

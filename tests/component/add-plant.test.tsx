@@ -10,6 +10,16 @@ import {
 } from "../../src/data/repositories";
 import { AddPlantScreen } from "../../src/components/add-plant/AddPlantScreen";
 import { parseHash } from "../../src/router";
+import {
+  createEnrichmentService,
+  type EnrichmentService,
+} from "../../src/services/enrichment";
+import {
+  createPerenualClient,
+  type PerenualFetch,
+} from "../../src/services/perenual";
+
+const MONSTERA_BOTANICAL = "Monstera deliciosa";
 
 async function freshDb(): Promise<void> {
   db.close();
@@ -236,5 +246,286 @@ describe("AddPlantScreen bundled-search regression (003 T024)", () => {
 
     // The bundled journey never touches the provider with enrichment off.
     expect(externalCanary).not.toHaveBeenCalled();
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* 003 US3 (T032) — combined bundled/external discovery + plan review   */
+/* ------------------------------------------------------------------ */
+
+const EXTERNAL_ID_B = 902;
+
+function ok(body: unknown, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: () => Promise.resolve(body),
+  } as unknown as Response;
+}
+
+function detailsBodyFor(externalId: number, benchmark?: { unit: string; value: number[] }): unknown {
+  return {
+    id: externalId,
+    common_name: "Starbloom Externica",
+    scientific_name: ["Starbloom externica"],
+    description: "A synthetic external starbloom description.",
+    family: "Synthetaceae",
+    cycle: "Perennial",
+    watering: "Average water needs",
+    ...(benchmark !== undefined ? { watering_general_benchmark: benchmark } : {}),
+  };
+}
+
+function guideBodyFor(externalId: number): unknown {
+  return {
+    current_page: 1,
+    last_page: 1,
+    total: 1,
+    data: [
+      {
+        species_id: externalId,
+        section: [
+          { id: 8001, type: "watering", description: "External watering guidance for the preview." },
+        ],
+      },
+    ],
+  };
+}
+
+function providerHarness(
+  respond: (url: URL, callIndex: number) => Response | undefined,
+): { service: EnrichmentService; calls: string[] } {
+  const calls: string[] = [];
+  const fetch: PerenualFetch = (url) => {
+    calls.push(url);
+    const parsed = new URL(url);
+    return Promise.resolve(respond(parsed, calls.length) ?? ok({}, 500));
+  };
+  const service = createEnrichmentService({
+    client: createPerenualClient({ fetch }),
+    online: () => true,
+    diagnostics: () => undefined,
+  });
+  return { service, calls };
+}
+
+async function seedExternalConfiguration(): Promise<void> {
+  await db.settings.put({
+    id: "settings",
+    notificationsEnabled: false,
+    enrichmentApiKey: "sentinel-not-a-real-credential",
+    enrichmentEnabled: true,
+    enrichmentStatus: "connected",
+    enrichmentStatusAt: "2026-12-12T08:00:00.000Z",
+  });
+}
+
+describe("AddPlantScreen external discovery (003 T032/T037/T038)", () => {
+  beforeEach(async () => {
+    await freshDb();
+    await db.settings.clear();
+    window.location.hash = "";
+  });
+
+  it("shows bundled and external options with collision-free ids and origin labels", async () => {
+    await seedExternalConfiguration();
+    const { service } = providerHarness((url) => {
+      if (url.searchParams.has("q")) {
+        return ok({
+          current_page: 1,
+          last_page: 1,
+          total: 1,
+          data: [{ id: EXTERNAL_ID_B, common_name: "Starbloom Externica", scientific_name: ["Starbloom externica"] }],
+        });
+      }
+      return ok({ current_page: 1, last_page: 1, total: 0, data: [] }); // validate-key call
+    });
+    render(<AddPlantScreen enrichment={service} />);
+    const user = userEvent.setup();
+
+    await user.type(screen.getByLabelText("Search species"), "starbloom");
+    const option = await screen.findByRole("option", { name: /Starbloom Externica/ });
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
+    expect(option.textContent).toContain("Perenual external species");
+  });
+
+  it("keeps bundled search working and labels bundled origin (fallback preserved)", async () => {
+    await seedExternalConfiguration();
+    render(<AddPlantScreen enrichment={providerHarness(() => ok({}, 503)).service} />);
+    const user = userEvent.setup();
+    // Even with a failing provider, the bundled flow is untouched.
+    await user.type(screen.getByLabelText("Search species"), "monstera del");
+    const option = await screen.findByRole("option", { name: /Monstera/i });
+    expect(option.textContent).toContain("Bundled catalog");
+  });
+
+  it("labels a likely bundled duplicate and routes it into the existing species flow", async () => {
+    await seedExternalConfiguration();
+    const { service } = providerHarness((url) => {
+      if (url.searchParams.has("q")) {
+        return ok({
+          current_page: 1,
+          last_page: 1,
+          total: 1,
+          data: [{ id: 901, common_name: "Window Monstera", scientific_name: [MONSTERA_BOTANICAL] }],
+        });
+      }
+      return ok({ current_page: 1, last_page: 1, total: 0, data: [] });
+    });
+    render(<AddPlantScreen enrichment={service} />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Search species"), "window monstera");
+    await user.click(await screen.findByRole("option", { name: /Window Monstera/ }));
+
+    // The duplicate focuses the existing bundled species flow (the species
+    // label and the botanical name live in separate text nodes).
+    expect(await screen.findByText(/Monstera \(Monstera deliciosa\)/i)).toBeInTheDocument();
+  });
+
+  it("previews external details/guides with attribution before saving", async () => {
+    await seedExternalConfiguration();
+    const { service } = providerHarness((url) => {
+      if (url.pathname.includes("species/details")) {
+        return ok(detailsBodyFor(Number(url.pathname.split("/").pop()), { unit: "days", value: [7] }));
+      }
+      if (url.pathname.includes("care-guide-list")) {
+        return ok(guideBodyFor(Number(url.searchParams.get("species_id"))));
+      }
+      if (url.searchParams.has("q")) {
+        return ok({
+          current_page: 1,
+          last_page: 1,
+          total: 1,
+          data: [{ id: EXTERNAL_ID_B, common_name: "Starbloom Externica", scientific_name: ["Starbloom externica"] }],
+        });
+      }
+      return ok({ current_page: 1, last_page: 1, total: 0, data: [] });
+    });
+    render(<AddPlantScreen enrichment={service} />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Search species"), "starbloom");
+    await user.click(await screen.findByRole("option", { name: /Starbloom Externica/ }));
+
+    expect(await screen.findByText(/A synthetic external starbloom description\./)).toBeInTheDocument();
+    expect(screen.getByText(/External watering guidance for the preview\./)).toBeInTheDocument();
+    expect(screen.getByText(/Source: Perenual/)).toBeInTheDocument();
+    expect(screen.getByText(/https:\/\/www\.perenual\.com\//)).toBeInTheDocument();
+    // Source-labeled plan review with the provider-supplied interval.
+    expect(screen.getByText(/Perenual-supplied watering interval/i)).toBeInTheDocument();
+    expect(screen.getByText(/7 days/)).toBeInTheDocument();
+  });
+
+  it("labels the generic 14-day proposal as a generic starting point", async () => {
+    await seedExternalConfiguration();
+    const { service } = providerHarness((url) => {
+      if (url.pathname.includes("species/details")) {
+        return ok(detailsBodyFor(903, { unit: "days", value: [2, 9] })); // range → generic
+      }
+      if (url.pathname.includes("care-guide-list")) {
+        return ok(guideBodyFor(903));
+      }
+      if (url.searchParams.has("q")) {
+        return ok({
+          current_page: 1,
+          last_page: 1,
+          total: 1,
+          data: [{ id: 903, common_name: "Starbloom Externica", scientific_name: ["Starbloom externica"] }],
+        });
+      }
+      return ok({ current_page: 1, last_page: 1, total: 0, data: [] });
+    });
+    render(<AddPlantScreen enrichment={service} />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Search species"), "starbloom");
+    await user.click(await screen.findByRole("option", { name: /Starbloom Externica/ }));
+
+    expect(await screen.findByText(/Generic starting point/i)).toBeInTheDocument();
+    expect(screen.getByText(/water every 14 days/i)).toBeInTheDocument();
+  });
+
+  it("saves an external plant with the confirmed plan and navigates to its page", async () => {
+    await seedExternalConfiguration();
+    const { service } = providerHarness((url) => {
+      if (url.pathname.includes("species/details")) {
+        return ok(detailsBodyFor(EXTERNAL_ID_B));
+      }
+      if (url.pathname.includes("care-guide-list")) {
+        return ok(guideBodyFor(EXTERNAL_ID_B));
+      }
+      if (url.searchParams.has("q")) {
+        return ok({
+          current_page: 1,
+          last_page: 1,
+          total: 1,
+          data: [{ id: EXTERNAL_ID_B, common_name: "Starbloom Externica", scientific_name: ["Starbloom externica"] }],
+        });
+      }
+      return ok({ current_page: 1, last_page: 1, total: 0, data: [] });
+    });
+    render(<AddPlantScreen enrichment={service} />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Search species"), "starbloom");
+    await user.click(await screen.findByRole("option", { name: /Starbloom Externica/ }));
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Watering interval/i)).toBeInTheDocument();
+    });
+    // Edit the confirmed interval to another valid value before saving.
+    const interval = screen.getByLabelText(/Watering interval/i);
+    await user.clear(interval);
+    await user.type(interval, "10");
+    await user.type(screen.getByLabelText("Name"), "Fernmark pot");
+    await user.click(screen.getByRole("button", { name: /Save plant/i }));
+
+    await waitFor(async () => {
+      const plants = await plantsRepository.list();
+      expect(plants).toHaveLength(1);
+      const saved = plants[0]!;
+      expect(saved.speciesId).toBe("perenual:902");
+      expect(saved.displayName).toBe("Fernmark pot");
+      const watering = saved.activities.find((a) => a.type === "watering")!;
+      expect(watering.intervalDays).toBe(10);
+    });
+    await waitFor(() => {
+      expect(parseHash(window.location.hash).name).toBe("plant");
+    });
+    const species = await speciesRepository.get("perenual:902");
+    expect(species!.catalogOrigin).toBe("perenual");
+  });
+
+  it("keeps bundled and unknown-species fallback working on external preview failure", async () => {
+    await seedExternalConfiguration();
+    const { service } = providerHarness((url) => {
+      if (url.pathname.includes("species/details")) {
+        return ok({ message: "boom" }, 503);
+      }
+      if (url.searchParams.has("q")) {
+        return ok({
+          current_page: 1,
+          last_page: 1,
+          total: 1,
+          data: [{ id: EXTERNAL_ID_B, common_name: "Starbloom Externica", scientific_name: ["Starbloom externica"] }],
+        });
+      }
+      return ok({ current_page: 1, last_page: 1, total: 0, data: [] });
+    });
+    render(<AddPlantScreen enrichment={service} />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Search species"), "starbloom");
+    await user.click(await screen.findByRole("option", { name: /Starbloom Externica/ }));
+
+    // Specific, safe preview failure visible (contract: preview unavailable
+    // → the user can still add through the local flows).
+    expect(await screen.findByText(/Perenual has a service problem/i)).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: /without species knowledge/i }),
+    );
+    await user.type(screen.getByLabelText("Name"), "Mystery fern");
+    await user.click(screen.getByRole("button", { name: /Save plant/i }));
+    await waitFor(async () => {
+      const plants = await plantsRepository.list();
+      expect(plants).toHaveLength(1);
+      expect(plants[0]!.speciesId).toBeNull();
+      expect(plants[0]!.activities.find((a) => a.type === "watering")!.intervalDays).toBe(14);
+    });
   });
 });

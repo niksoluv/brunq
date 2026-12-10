@@ -385,3 +385,35 @@ export function findExternalDuplicate(
   );
   return byName !== undefined ? byName.id : null;
 }
+
+/* ------------------------------------------------------------------ */
+/* starting-plan proposal (data-model.md §4)                            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Starting Care Plan Proposal (data-model.md §4): the exact validated
+ * provider interval when present (labeled "perenual"), otherwise the clearly
+ * labeled generic 14-day watering plan ("generic"). WATERING ONLY — no other
+ * recurring activity is ever proposed by default; missing activities may be
+ * added manually later. Confirmed before saving, never auto-applied.
+ */
+export interface StartingPlanProposal {
+  externalId: number;
+  wateringIntervalDays: number;
+  origin: "perenual" | "generic";
+  /** Watering is the only proposed recurring activity. */
+  activities: readonly ["watering"];
+}
+
+export function proposalForDetails(
+  details: PerenualSpeciesDetails,
+): StartingPlanProposal {
+  const exact = details.wateringIntervalDays;
+  return {
+    externalId: details.externalId,
+    ...(exact !== undefined
+      ? { wateringIntervalDays: exact, origin: "perenual" as const }
+      : { wateringIntervalDays: 14, origin: "generic" as const }),
+    activities: ["watering"] as const,
+  };
+}

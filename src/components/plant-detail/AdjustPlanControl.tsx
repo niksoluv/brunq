@@ -4,20 +4,45 @@ import {
   type PlantRow,
   type PlantActivityRow,
 } from "../../data/repositories";
+import {
+  addManualActivity,
+  type EnrichmentDiagnostics,
+} from "../../services/enrichment";
 import { adjustActivity, todayISO } from "../../domain/schedule";
 import { ACTIVITY_LABEL, DUE_STATE_LABEL } from "../shared/labels";
 import { dueState } from "../../domain/schedule";
 import { Button, Card, Stack, TextField, Typography } from "../../design";
 
+/** Recurring types that may be added manually; watering always exists. */
+const MANUAL_TYPES: ("fertilizing" | "repotting" | "humidity")[] = [
+  "fertilizing",
+  "repotting",
+  "humidity",
+];
+
 /**
- * Per-plant interval adjustments (US4 / FR-011): future-only, history
- * untouched; the species baseline stays the fallback for the effective
- * interval rule (data-model.md → PlantActivityState.intervalDays).
+ * Per-plant interval adjustments (US4 / FR-011) plus the manual addition of
+ * a user-selected missing fertilizing/repotting/humidity activity
+ * (US3/T040): the interval is explicit (integer 1–365), the new activity
+ * anchors at the CURRENT date, every existing activity and all history are
+ * preserved, nothing is added by default, and one sanitized addActivity
+ * event is emitted per completed addition.
  */
 export function AdjustPlanControl(props: {
   plant: PlantRow;
+  diagnostics?: EnrichmentDiagnostics;
 }): React.ReactElement {
   const today = todayISO();
+  const [missingType, setMissingType] = useState<string>("");
+  const [missingInterval, setMissingInterval] = useState<string>("");
+  const [addError, setAddError] = useState<string | null>(null);
+
+  const missingTypes = MANUAL_TYPES.filter(
+    (type) => !props.plant.activities.some((activity) => activity.type === type),
+  );
+  const intervalValid =
+    missingType !== "" && /^\d+$/.test(missingInterval) &&
+    Number(missingInterval) >= 1 && Number(missingInterval) <= 365;
 
   const applyAdjustment = async (
     activity: PlantActivityRow,
@@ -37,6 +62,30 @@ export function AdjustPlanControl(props: {
     });
   };
 
+  const onAddMissing = async (): Promise<void> => {
+    if (missingType === "" || !intervalValid) return;
+    setAddError(null);
+    try {
+      await addManualActivity(
+        {
+          plant: props.plant,
+          type: missingType as "fertilizing" | "repotting" | "humidity",
+          intervalDays: Number(missingInterval),
+        },
+        props.diagnostics !== undefined ? { diagnostics: props.diagnostics } : {},
+      );
+      setMissingType("");
+      setMissingInterval("");
+    } catch (error: unknown) {
+      // Visible, safe failure message; the raw error is never rendered.
+      setAddError(
+        error instanceof Error
+          ? error.message
+          : "Adding the activity failed. Try again.",
+      );
+    }
+  };
+
   return (
     <section aria-label="Adjust plan">
       <Typography variant="groupHeading">Adjust plan</Typography>
@@ -52,6 +101,63 @@ export function AdjustPlanControl(props: {
           }}
         />
       ))}
+      {missingTypes.length > 0 ? (
+        <Card>
+          <Stack gap={1.5} wrap>
+            <div>
+              <select
+                id="missing-activity"
+                aria-label="Add missing activity"
+                value={missingType}
+                onChange={(event) => {
+                  setMissingType(event.target.value);
+                  setAddError(null);
+                }}
+                style={{ minWidth: 160 }}
+              >
+                <option value="">Choose type…</option>
+                {missingTypes.map((type) => (
+                  <option key={type} value={type}>
+                    {ACTIVITY_LABEL[type]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div style={{ width: 120 }}>
+              <TextField
+                id="missing-interval"
+                label="Interval for the new activity"
+                value={missingInterval}
+                type="number"
+                min={1}
+                max={365}
+                inputAriaLabel="Interval for the new activity (days)"
+                onChange={setMissingInterval}
+              />
+            </div>
+            <Button
+              disabled={!intervalValid}
+              onClick={() => {
+                void onAddMissing();
+              }}
+            >
+              Add activity
+            </Button>
+          </Stack>
+          <Typography variant="muted">
+            The new activity anchors at today; existing activities and history
+            never change.
+          </Typography>
+          {missingType !== "" && !intervalValid ? (
+            <Typography>
+              The interval must be a whole number of days from 1 to 365.
+            </Typography>
+          ) : null}
+          {addError !== null ? (
+            <Typography>{addError}</Typography>
+          ) : null}
+        </Card>
+      ) : null}
       <Typography variant="muted">
         Adjustments affect future occurrences only; history never changes.
       </Typography>

@@ -1,8 +1,13 @@
 /**
- * Export/backup format v1 (contracts/export-format.md, FR-013).
- * Import: schema-validate BEFORE any mutation, replace-all after explicit
- * confirmation, recompute nextDue from the anchor (never trusted), and
- * regenerate ids on collision.
+ * Export/backup format v2 (storage-export.md, spec US3 FR-015/FR-013).
+ * v2 adds ONLY the validated definitions of external-only species
+ * referenced by exported plants — never candidates, snapshots, connection
+ * status, credentials, or settings. Import: schema-validate the COMPLETE
+ * document BEFORE any mutation, replace-all after explicit confirmation,
+ * recompute nextDue from the anchor (never trusted), and regenerate ids on
+ * collision. Version 1 remains byte-compatible: unknown slugs degrade to
+ * the species-unknown flow and any previously stored external-only species
+ * is removed as part of the replace-all.
  */
 import {
   db,
@@ -13,12 +18,18 @@ import {
   newId,
   type PlantActivityRow,
   type PlantRow,
+  type SpeciesRow,
 } from "./repositories";
 import { anchorOf, nextDueAt } from "../domain/schedule";
+import {
+  emitEnrichmentDiagnostics,
+  type EnrichmentDiagnostics,
+} from "../services/enrichment";
 import type { ActivityType } from "./repositories";
 
 export const BACKUP_FORMAT = "brunq2.0-backup";
-export const BACKUP_VERSION = 1;
+/** Backup Document v2 (data-model §5): export writes 2, import accepts 1|2. */
+export const BACKUP_VERSION = 2;
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
@@ -41,11 +52,26 @@ export interface BackupPlant {
   logEntries: { id: string; type: ActivityType; completedAt: string; note?: string }[];
 }
 
+/** Copy-allowlisted external-only species definition (data-model §5). */
+export interface BackupExternalSpecies {
+  id: string;
+  selectedPerenualId: number;
+  commonName: string;
+  botanicalName: string;
+  aliases: string[];
+  careBaseline: SpeciesRow["careBaseline"];
+  baselineOrigin: "perenual" | "generic";
+  sourceNote: string;
+  catalogOrigin: "perenual";
+}
+
 export interface BackupDocument {
   format: typeof BACKUP_FORMAT;
-  version: number;
+  version: 1 | 2;
   exportedAt: string;
   plants: BackupPlant[];
+  /** Required in v2 (empty when no exported plant references one). */
+  externalSpecies?: BackupExternalSpecies[];
 }
 
 export type ImportValidation =
@@ -55,6 +81,49 @@ export type ImportValidation =
 /* ------------------------------------------------------------------ */
 /* export                                                              */
 /* ------------------------------------------------------------------ */
+
+/** data-model §2 — an external-only catalog row (missing = bundled). */
+function isExternalOnlyRow(row: SpeciesRow): boolean {
+  return (
+    row.catalogOrigin === "perenual" ||
+    (row.catalogOrigin === undefined && row.id.startsWith("perenual:"))
+  );
+}
+
+/** Builds one validated v2 external definition from a local row. */
+function toBackupExternalSpecies(row: SpeciesRow): BackupExternalSpecies {
+  const selectedPerenualId = row.perenual?.selectedId;
+  const expectedId = `perenual:${selectedPerenualId}`;
+  if (
+    typeof selectedPerenualId !== "number" ||
+    !Number.isInteger(selectedPerenualId) ||
+    selectedPerenualId < 1 ||
+    row.id !== expectedId
+  ) {
+    throw new Error(
+      `Cannot export external species ${row.id}: its retained Perenual id is missing or does not match the local id.`,
+    );
+  }
+  if (row.baselineOrigin === "perenual" || row.baselineOrigin === "generic") {
+    // Copy the ALLOWLIST only (id, names, aliases, baseline, origin, note).
+    return {
+      id: row.id,
+      selectedPerenualId,
+      commonName: row.commonName,
+      botanicalName: row.botanicalName,
+      aliases: [...row.aliases],
+      careBaseline: {
+        ...row.careBaseline,
+      },
+      baselineOrigin: row.baselineOrigin,
+      sourceNote: row.sourceNote,
+      catalogOrigin: "perenual",
+    };
+  }
+  throw new Error(
+    `Cannot export external species ${row.id}: baselineOrigin "bundled" is invalid for an external-only record.`,
+  );
+}
 
 export async function exportCollection(): Promise<BackupDocument> {
   const plants = await plantsRepository.list();
@@ -81,12 +150,42 @@ export async function exportCollection(): Promise<BackupDocument> {
       })),
     });
   }
+
+  // v2: ONLY the external definitions referenced by at least one exported
+  // plant — never the entire species table (export rules 1–3).
+  const allSpecies = await speciesRepository.all();
+  const externalById = new Map(
+    allSpecies.filter(isExternalOnlyRow).map((row) => [row.id, row]),
+  );
+  const referencedExternalIds = new Set<string>();
+  for (const plant of backupPlants) {
+    if (plant.speciesId !== null && isExternalOnlyReference(plant.speciesId)) {
+      referencedExternalIds.add(plant.speciesId);
+    }
+  }
+  const externalSpecies: BackupExternalSpecies[] = [];
+  for (const id of referencedExternalIds) {
+    const row = externalById.get(id);
+    if (row === undefined) {
+      throw new Error(
+        `Cannot export plant reference ${id}: no external-only species definition exists on this device.`,
+      );
+    }
+    externalSpecies.push(toBackupExternalSpecies(row));
+  }
+
   return {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     exportedAt: new Date().toISOString(),
     plants: backupPlants,
+    externalSpecies,
   };
+}
+
+/** A local id of the external-only form `perenual:<positive integer>`. */
+function isExternalOnlyReference(speciesId: string): boolean {
+  return /^perenual:\d+$/.test(speciesId);
 }
 
 export function backupToJson(document: BackupDocument): string {
@@ -118,8 +217,9 @@ export function validateBackup(raw: unknown): ImportValidation {
   if (doc.format !== BACKUP_FORMAT) {
     return { ok: false, error: `format: expected "${BACKUP_FORMAT}", got ${JSON.stringify(doc.format)}.` };
   }
-  if (doc.version !== BACKUP_VERSION) {
-    return { ok: false, error: `version: expected ${BACKUP_VERSION}, got ${JSON.stringify(doc.version)}.` };
+  // v2 import (data-model §5) accepts BOTH 1 and 2; anything else is rejected.
+  if (doc.version !== 1 && doc.version !== 2) {
+    return { ok: false, error: `version: expected 1 or 2, got ${JSON.stringify(doc.version)}.` };
   }
   if (typeof doc.exportedAt !== "string" || !ISO_DATETIME.test(doc.exportedAt)) {
     return { ok: false, error: "exportedAt: not an ISO datetime string." };
@@ -138,7 +238,148 @@ export function validateBackup(raw: unknown): ImportValidation {
     }
     backupPlants.push(parsed);
   }
-  return { ok: true, document: { ...doc, plants: backupPlants } as BackupDocument };
+
+  // v2: externalSpecies is REQUIRED (possibly empty) and every entry is
+  // validated, with every external-only plant reference resolved, BEFORE
+  // any mutation happens (import rules 1–2).
+  const externalSpecies: BackupExternalSpecies[] = [];
+  if (doc.version === 2) {
+    if (!Array.isArray(doc.externalSpecies)) {
+      return { ok: false, error: "externalSpecies: expected an array for a version 2 backup." };
+    }
+    const seenExternalIds = new Set<string>();
+    for (let index = 0; index < doc.externalSpecies.length; index++) {
+      const parsed = parseExternalSpecies(doc.externalSpecies[index], index, seenExternalIds);
+      if (typeof parsed === "string") {
+        return { ok: false, error: parsed };
+      }
+      externalSpecies.push(parsed);
+    }
+    for (const backupPlant of backupPlants) {
+      if (
+        backupPlant.speciesId !== null &&
+        isExternalOnlyReference(backupPlant.speciesId) &&
+        !externalSpecies.some((entry) => entry.id === backupPlant.speciesId)
+      ) {
+        return {
+          ok: false,
+          error: `plants: external-only reference "${backupPlant.speciesId}" does not resolve to an exported external species definition.`,
+        };
+      }
+    }
+  }
+
+  const document: BackupDocument = {
+    format: BACKUP_FORMAT,
+    version: doc.version,
+    exportedAt: doc.exportedAt,
+    plants: backupPlants,
+  };
+  if (doc.version === 2) {
+    document.externalSpecies = externalSpecies;
+  }
+  return { ok: true, document };
+}
+
+/**
+ * v2 external definition validation (data-model §5): ALL nine allowlisted
+ * fields with field-specific errors that contain no credential or sensitive
+ * value.
+ */
+function parseExternalSpecies(
+  raw: unknown,
+  index: number,
+  seenExternalIds: Set<string>,
+): BackupExternalSpecies | string {
+  if (typeof raw !== "object" || raw === null) {
+    return `externalSpecies[${index}]: expected an object.`;
+  }
+  const entry = raw as Record<string, unknown>;
+  const field = (name: string): string => `externalSpecies[${index}].${name}`;
+
+  const selectedPerenualId = entry.selectedPerenualId;
+  if (
+    typeof selectedPerenualId !== "number" ||
+    !Number.isInteger(selectedPerenualId) ||
+    selectedPerenualId < 1
+  ) {
+    return `${field("selectedPerenualId")}: must be a positive integer.`;
+  }
+  if (typeof entry.id !== "string" || entry.id !== `perenual:${selectedPerenualId}`) {
+    return `${field("id")}: must be "perenual:${selectedPerenualId}", matching selectedPerenualId.`;
+  }
+  if (seenExternalIds.has(entry.id)) {
+    return `${field("id")}: external species definitions must be unique within the document.`;
+  }
+  seenExternalIds.add(entry.id);
+  if (typeof entry.commonName !== "string" || entry.commonName.trim().length === 0) {
+    return `${field("commonName")}: must be a non-empty string.`;
+  }
+  if (typeof entry.botanicalName !== "string" || entry.botanicalName.trim().length === 0) {
+    return `${field("botanicalName")}: must be a non-empty string.`;
+  }
+  if (!Array.isArray(entry.aliases) || entry.aliases.some((alias) => typeof alias !== "string")) {
+    return `${field("aliases")}: must be a string array (possibly empty).`;
+  }
+  // careBaseline keeps its existing constraints; the watering interval must
+  // be an exact integer 1–120, fertilizing 7–365, repotting 180–730, and
+  // humidityCare one of the three baseline values.
+  if (typeof entry.careBaseline !== "object" || entry.careBaseline === null) {
+    return `${field("careBaseline")}: expected an object.`;
+  }
+  const baseline = entry.careBaseline as Record<string, unknown>;
+  if (
+    typeof baseline.wateringIntervalDays !== "number" ||
+    !Number.isInteger(baseline.wateringIntervalDays) ||
+    baseline.wateringIntervalDays < 1 ||
+    baseline.wateringIntervalDays > 120
+  ) {
+    return `${field("careBaseline")}.wateringIntervalDays: must be an integer from 1 to 120.`;
+  }
+  if (baseline.fertilizingIntervalDays !== undefined) {
+    const value = baseline.fertilizingIntervalDays;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 7 || value > 365) {
+      return `${field("careBaseline")}.fertilizingIntervalDays: must be an integer from 7 to 365.`;
+    }
+  }
+  if (baseline.repottingIntervalDays !== undefined) {
+    const value = baseline.repottingIntervalDays;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 180 || value > 730) {
+      return `${field("careBaseline")}.repottingIntervalDays: must be an integer from 180 to 730.`;
+    }
+  }
+  if (
+    baseline.humidityCare !== undefined &&
+    baseline.humidityCare !== "none" &&
+    baseline.humidityCare !== "occasionalMist" &&
+    baseline.humidityCare !== "pebble_tray"
+  ) {
+    return `${field("careBaseline")}.humidityCare: must be "none", "occasionalMist" or "pebble_tray".`;
+  }
+  if (entry.baselineOrigin !== "perenual" && entry.baselineOrigin !== "generic") {
+    return `${field("baselineOrigin")}: must be "perenual" or "generic" for an external-only record.`;
+  }
+  if (typeof entry.sourceNote !== "string" || entry.sourceNote.trim().length === 0) {
+    return `${field("sourceNote")}: must be a non-empty public source note.`;
+  }
+  if (entry.catalogOrigin !== "perenual") {
+    return `${field("catalogOrigin")}: must be "perenual".`;
+  }
+  // Allowlisted reconstruction only: nine fields, nothing else survives.
+  return {
+    id: entry.id,
+    selectedPerenualId,
+    commonName: entry.commonName,
+    botanicalName: entry.botanicalName,
+    aliases: [...(entry.aliases as string[])],
+    careBaseline: {
+      ...baseline,
+      wateringIntervalDays: baseline.wateringIntervalDays as number,
+    } as SpeciesRow["careBaseline"],
+    baselineOrigin: entry.baselineOrigin,
+    sourceNote: entry.sourceNote,
+    catalogOrigin: "perenual",
+  };
 }
 
 function parsePlant(
@@ -270,11 +511,30 @@ export function validateBackupJson(text: string): ImportValidation {
 /* ------------------------------------------------------------------ */
 
 /**
- * Caller flow (T035): parse → validateBackupJson → explicit ConfirmDialog
- * (destructive, second step) → this function. Nothing here mutates before
- * the caller's confirmation.
+ * Caller flow: parse → validateBackupJson → explicit ConfirmDialog
+ * (destructive, second step) → this function. This function re-runs the
+ * full validation pass so NO path can mutate on an invalid document; the
+ * single sanitized importBackup event covers validation failures (next
+ * action "checkBackup") and transaction failures ("checkStorage") alike.
  */
-export async function importBackup(document: BackupDocument): Promise<number> {
+export async function importBackup(
+  document: BackupDocument,
+  options: { diagnostics?: EnrichmentDiagnostics } = {},
+): Promise<number> {
+  const emitEvent = options.diagnostics ?? emitEnrichmentDiagnostics;
+  const validation = validateBackup(document);
+  if (!validation.ok) {
+    emitEvent({
+      operation: "importBackup",
+      outcome: "failure",
+      at: new Date().toISOString(),
+      code: "invalidBackup",
+      nextAction: "checkBackup",
+    });
+    throw new Error(validation.error);
+  }
+  const validated = validation.document;
+
   const knownSlugs = new Set((await speciesRepository.all()).map((row) => row.id));
   const existingLogIds = new Set<string>();
   for (const entry of await db.careLog.toArray()) existingLogIds.add(entry.id);
@@ -282,7 +542,7 @@ export async function importBackup(document: BackupDocument): Promise<number> {
   const usedLogIds = new Set<string>();
   const restored: { plant: PlantRow; logs: { id: string; type: ActivityType; completedAt: string; note?: string }[] }[] = [];
 
-  for (const backupPlant of document.plants) {
+  for (const backupPlant of validated.plants) {
     const activities: PlantActivityRow[] = backupPlant.activities.map((activity) => {
       const anchor = anchorOf(
         { lastCompletedAt: activity.lastCompletedAt },
@@ -308,14 +568,26 @@ export async function importBackup(document: BackupDocument): Promise<number> {
       logs.push({ ...entry, id });
     }
 
+    // External-only references were fully resolved by validation for v2;
+    // v1 keeps the tolerant join: unknown slug degrades to species-unknown.
+    let speciesId: string | null;
+    if (
+      backupPlant.speciesId !== null &&
+      isExternalOnlyReference(backupPlant.speciesId) &&
+      validated.version === 2
+    ) {
+      speciesId = backupPlant.speciesId;
+    } else {
+      speciesId =
+        backupPlant.speciesId !== null && knownSlugs.has(backupPlant.speciesId)
+          ? backupPlant.speciesId
+          : null;
+    }
+
     restored.push({
       plant: {
         id: backupPlant.id,
-        // Tolerant join: unknown slug degrades to species-unknown (generic).
-        speciesId:
-          backupPlant.speciesId !== null && knownSlugs.has(backupPlant.speciesId)
-            ? backupPlant.speciesId
-            : null,
+        speciesId,
         ...(backupPlant.displayName !== undefined
           ? { displayName: backupPlant.displayName }
           : {}),
@@ -329,20 +601,80 @@ export async function importBackup(document: BackupDocument): Promise<number> {
     });
   }
 
-  // Rule 3: replace-all in one transaction — plans and history move together.
-  await db.transaction("rw", db.plants, db.careLog, async () => {
-    await db.careLog.clear();
-    await db.plants.clear();
-    for (const { plant, logs } of restored) {
-      await db.plants.add(plant);
-      for (const entry of logs) {
-        await db.careLog.add({ ...entry, plantId: plant.id });
+  // External-only definitions arrive BEFORE plant references resolve. Their
+  // match metadata is reconstructed (matched/external); candidates and
+  // snapshots are never restored, so the identity is re-retrievable after
+  // the user configures enrichment on the new device.
+  const isV2 = validated.version === 2;
+  const restoredExternalSpecies: SpeciesRow[] = isV2
+    ? (validated.externalSpecies ?? []).map((entry) => {
+        const speciesRow: SpeciesRow = {
+          id: entry.id,
+          commonName: entry.commonName,
+          botanicalName: entry.botanicalName,
+          aliases: [...entry.aliases],
+          careBaseline: { ...entry.careBaseline },
+          sourceNote: entry.sourceNote,
+          catalogOrigin: "perenual",
+          baselineOrigin: entry.baselineOrigin,
+          perenual: {
+            state: "matched",
+            selectedId: entry.selectedPerenualId,
+            candidates: [],
+            matchedBy: "external",
+            checkedAt: new Date().toISOString(),
+          },
+        };
+        return speciesRow;
+      })
+    : [];
+
+  try {
+    // Rule 3: ONE transaction covering species, plants, care logs, AND care
+    // info — plans, history, external identity, and the cache move together.
+    await db.transaction("rw", db.species, db.plants, db.careLog, db.careInfo, async () => {
+      // Replace the EXTERNAL-ONLY species set (v2: with the validated
+      // imported definitions before plant refs resolve; v1: just removed).
+      // Bundled records are never deleted or reseeded.
+      const externalIds: string[] = [];
+      for (const row of await db.species.toArray()) {
+        if (isExternalOnlyRow(row)) externalIds.push(row.id);
       }
-    }
+      for (const id of externalIds) {
+        await db.species.delete(id);
+      }
+      if (isV2) {
+        for (const row of restoredExternalSpecies) {
+          await db.species.put(row);
+        }
+      }
+      await careInfoRepository.clear(); // atomic with the import (rule 3)
+      await db.careLog.clear();
+      await db.plants.clear();
+      for (const { plant, logs } of restored) {
+        await db.plants.add(plant);
+        for (const entry of logs) {
+          await db.careLog.add({ ...entry, plantId: plant.id });
+        }
+      }
+    });
+  } catch (error: unknown) {
+    void error;
+    emitEvent({
+      operation: "importBackup",
+      outcome: "failure",
+      at: new Date().toISOString(),
+      code: "storage",
+      nextAction: "checkStorage",
+    });
+    throw error;
+  }
+
+  emitEvent({
+    operation: "importBackup",
+    outcome: "success",
+    at: new Date().toISOString(),
+    nextAction: "none",
   });
-
-  // The careInfo cache carries no user intent (refetchable) — drop it.
-  await careInfoRepository.clear();
-
   return restored.length;
 }

@@ -73,7 +73,7 @@ function listPageOf(items: RawItem[]): unknown {
   return { current_page: 1, last_page: 1, total: items.length, data: items };
 }
 
-function detailsFor(externalId: number): unknown {
+function detailsFor(externalId: number): Record<string, unknown> {
   return {
     id: externalId,
     common_name: "Window Monstera",
@@ -1483,6 +1483,412 @@ describe("003 US2 explicit content-only refresh (T025/T028)", () => {
         event.operation === "refreshSnapshot",
     );
     expect(retrievalEvents).toHaveLength(1);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* 003 US3 (T031) — external search, duplicates, preview, plan, add     */
+/* ------------------------------------------------------------------ */
+
+const SEARCH_QUERY = "window monstera";
+
+function externalSearchHarness(): ServiceHarness {
+  return harness((url) => {
+    if (routeOf(url).includes("species-list")) {
+      return ok({
+        current_page: 1,
+        last_page: 1,
+        total: 2,
+        data: [
+          // Name-duplicate of the bundled Monstera row…
+          { id: 901, common_name: "Window Monstera", scientific_name: [MONSTERA_BOTANICAL] },
+          // …and an unrelated external-only species.
+          { id: 902, common_name: "Starbloom Externica", scientific_name: ["Starbloom externica"] },
+        ],
+      });
+    }
+    return ok(detailsFor(901));
+  });
+}
+
+describe("003 US3 external search (first page + duplicate annotation)", () => {
+  it("returns the first page with origin-level duplicate annotations and one search event", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    const { service, events, calls } = externalSearchHarness();
+    const results = await service.searchExternalSpecies(`  ${SEARCH_QUERY}  `);
+
+    expect(results).toHaveLength(2);
+    expect(results[0]).toMatchObject({
+      id: 901,
+      commonName: "Window Monstera",
+      duplicateOfLocalSpeciesId: MONSTERA_ID, // exact normalized botanical match
+    });
+    expect(results[1]!.duplicateOfLocalSpeciesId).toBeUndefined();
+    // Page 1 only.
+    expect(searchRouteCalls(calls)).toHaveLength(1);
+    expect(new URL(calls[0]!).searchParams.get("page")).toBe("1");
+    // Only species search terms leave the device; no plant records at all.
+    expect(new URL(calls[0]!).searchParams.get("q")).toBe(SEARCH_QUERY);
+
+    const searchEvents = events.filter((event) => event.operation === "search");
+    expect(searchEvents).toHaveLength(1);
+    expect(searchEvents[0]).toMatchObject({ outcome: "success", nextAction: "none" });
+    // The search text never enters diagnostics.
+    expect(JSON.stringify(events)).not.toContain(SEARCH_QUERY);
+    expectSafeEvents(events);
+  });
+
+  it("annotates duplicates by the retained provider id before the botanical name", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    await db.species.put({
+      id: "perenual:903",
+      commonName: "Local Externica",
+      botanicalName: "Localis unrelatedus",
+      aliases: [],
+      careBaseline: { wateringIntervalDays: 14 },
+      sourceNote: "Synthetic local external-only record",
+      catalogOrigin: "perenual",
+      baselineOrigin: "generic",
+      perenual: {
+        state: "matched",
+        selectedId: 903,
+        candidates: [],
+        matchedBy: "external",
+        checkedAt: "2026-12-12T08:00:00.000Z",
+      },
+    });
+    const { service } = harness((url) => {
+      if (routeOf(url).includes("species-list")) {
+        return ok({
+          current_page: 1,
+          last_page: 1,
+          total: 1,
+          data: [{ id: 903, common_name: "Local Externica", scientific_name: ["Starbloom externica"] }],
+        });
+      }
+      return ok(detailsFor(903));
+    });
+    const results = await service.searchExternalSpecies(SEARCH_QUERY);
+    // Retained provider id 903 wins even though the botanical names differ.
+    expect(results[0]!.duplicateOfLocalSpeciesId).toBe("perenual:903");
+  });
+
+  it("is gated like every other provider op: no request and no event when disabled or blocked", async () => {
+    const { service, events, calls } = externalSearchHarness();
+    await expect(
+      service.searchExternalSpecies(SEARCH_QUERY),
+    ).rejects.toMatchObject({ code: "disabled" });
+    expect(calls).toHaveLength(0);
+    expect(events).toHaveLength(0);
+
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    await settingsRepository.update({
+      enrichmentStatus: "quota",
+      enrichmentStatusAt: "2026-12-11T08:00:00.000Z",
+    });
+    const blocked = harness(() => ok({}, 503));
+    await expect(
+      blocked.service.searchExternalSpecies(SEARCH_QUERY),
+    ).rejects.toMatchObject({ code: "blocked" });
+    expect(blocked.calls).toHaveLength(0);
+    expect(blocked.events).toHaveLength(0);
+  });
+
+  it("a search failure emits exactly one sanitized failure event without the query", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    const events: EnrichmentDiagnosticEvent[] = [];
+    const service = createEnrichmentService({
+      client: createPerenualClient({
+        fetch: () => Promise.resolve(ok({ message: "boom" }, 503)),
+      }),
+      online: () => true,
+      diagnostics: (event) => events.push(event),
+    });
+    await expect(
+      service.searchExternalSpecies(SEARCH_QUERY),
+    ).rejects.toMatchObject({ code: "service" });
+    const searchEvents = events.filter((event) => event.operation === "search");
+    expect(searchEvents).toHaveLength(1);
+    expect(searchEvents[0]).toMatchObject({
+      outcome: "failure",
+      code: "service",
+      httpStatus: 503,
+      nextAction: "retryLater",
+    });
+    expect(JSON.stringify(events)).not.toContain(SEARCH_QUERY);
+    expectSafeEvents(events);
+  });
+});
+
+describe("003 US3 preview and starting-plan proposal (T031/T035)", () => {
+  it("builds a validated draft with the exact provider watering proposal", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    const { service, events, calls } = harness((url) => {
+      if (routeOf(url).includes("species/details")) {
+        return ok({ ...detailsFor(EXTERNAL_ID), watering_general_benchmark: { unit: "days", value: [10] } });
+      }
+      if (routeOf(url).includes("care-guide-list")) {
+        return ok(guidePageFor(901, 1, 1));
+      }
+      return ok(guidePageFor(EXTERNAL_ID, 1, 1));
+    });
+    const draft = await service.previewExternalSpecies(EXTERNAL_ID);
+
+    expect(draft.summary).toMatchObject({ id: EXTERNAL_ID, commonName: "Window Monstera" });
+    expect(draft.details).toMatchObject({ externalId: EXTERNAL_ID, wateringIntervalDays: 10 });
+    expect(draft.careGuides).toHaveLength(1);
+    expect(draft.sourceName).toBe("Perenual");
+    expect(draft.sourceUrl).toBe("https://www.perenual.com/");
+    expect(draft.fetchedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(draft.proposal).toEqual({
+      externalId: EXTERNAL_ID,
+      wateringIntervalDays: 10,
+      origin: "perenual",
+      activities: ["watering"],
+    });
+    expect(detailRouteCalls(calls)).toHaveLength(1);
+    expect(guideRouteCalls(calls)).toHaveLength(1);
+    const previewEvents = events.filter((event) => event.operation === "preview");
+    expect(previewEvents).toHaveLength(1);
+    expect(previewEvents[0]).toMatchObject({
+      outcome: "success",
+      externalSpeciesId: EXTERNAL_ID,
+      nextAction: "none",
+    });
+    expectSafeEvents(events);
+  });
+
+  it("proposes the labeled generic 14-day plan without a usable interval and accepts empty guides", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    const { service, events } = harness((url) => {
+      if (routeOf(url).includes("species/details")) {
+        return ok({ ...detailsFor(EXTERNAL_ID), watering_general_benchmark: { unit: "days", value: [3, 7] } });
+      }
+      return ok(fixtures.careGuideEmpty); // care-guide-list → no guide
+    });
+    const draft = await service.previewExternalSpecies(EXTERNAL_ID);
+    expect(draft.proposal).toEqual({
+      externalId: EXTERNAL_ID,
+      wateringIntervalDays: 14,
+      origin: "generic",
+      activities: ["watering"],
+    });
+    expect(draft.careGuides).toEqual([]);
+    expect(events.filter((event) => event.operation === "preview")[0]).toMatchObject({
+      operation: "preview",
+      outcome: "success",
+    });
+  });
+
+  it("a preview failure emits one sanitized event and leaves the connection state untouched", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    const { service, events } = harness((url) => {
+      if (routeOf(url).includes("species/details")) {
+        return ok({ message: "boom" }, 503);
+      }
+      return ok(guidePageFor(EXTERNAL_ID, 1, 1));
+    });
+    await expect(
+      service.previewExternalSpecies(EXTERNAL_ID),
+    ).rejects.toMatchObject({ code: "service" });
+    const previewEvents = events.filter((event) => event.operation === "preview");
+    expect(previewEvents).toHaveLength(1);
+    expect(previewEvents[0]).toMatchObject({
+      outcome: "failure",
+      code: "service",
+      externalSpeciesId: EXTERNAL_ID,
+      nextAction: "retryLater",
+    });
+    // Service failures never block or rewrite the stored status.
+    expect((await settingsRepository.get()).enrichmentStatus).toBe("connected");
+    expectSafeEvents(events);
+  });
+});
+
+describe("003 US3 transactional external add (T031/T036)", () => {
+  it("persists the external species, new plant, and preview snapshot in one transaction", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    const existing = await addTrackedPlant();
+    const beforeActivities = JSON.stringify(existing.activities);
+    const { service, events } = harness((url) => {
+      if (routeOf(url).includes("species/details")) {
+        return ok({ ...detailsFor(EXTERNAL_ID), watering_general_benchmark: { unit: "days", value: [10] } });
+      }
+      return ok(guidePageFor(EXTERNAL_ID, 1, 1));
+    });
+    const draft = await service.previewExternalSpecies(EXTERNAL_ID);
+    const plant = await service.addExternalPlant({
+      draft,
+      displayName: "Second window monstera",
+      location: "bedroom",
+      confirmedWateringIntervalDays: 10,
+    });
+
+    // Watering-only plan, confirmed interval, current-date anchor.
+    expect(plant.speciesId).toBe("perenual:901");
+    expect(plant.activities).toHaveLength(1);
+    expect(plant.activities[0]!.type).toBe("watering");
+    expect(plant.activities[0]!.intervalDays).toBe(10);
+    expect(plant.activities[0]!.lastCompletedAt).toBeNull();
+
+    const speciesRow = await speciesRepository.get("perenual:901");
+    expect(speciesRow).toMatchObject({
+      id: "perenual:901",
+      catalogOrigin: "perenual",
+      baselineOrigin: "perenual",
+    });
+    expect(speciesRow!.perenual).toMatchObject({
+      state: "matched",
+      selectedId: EXTERNAL_ID,
+      matchedBy: "external",
+    });
+    // Optional preview snapshot cached atomically with the same transaction.
+    const snapshot = await careInfoRepository.bySpeciesAndSource(
+      "perenual:901",
+      "perenual",
+    );
+    expect(snapshot!.externalSpeciesId).toBe(EXTERNAL_ID);
+    expect(snapshot!.payload.careGuides).toHaveLength(1);
+
+    // Pre-existing plants and their schedules are deeply untouched.
+    const existingPlant = (await plantsRepository.get(existing.id))!;
+    expect(JSON.stringify(existingPlant.activities)).toBe(beforeActivities);
+    expect((await plantsRepository.list()).length).toBe(2);
+
+    const addEvents = events.filter(
+      (event) => event.operation === "addExternalPlant",
+    );
+    expect(addEvents).toHaveLength(1);
+    expect(addEvents[0]).toMatchObject({
+      outcome: "success",
+      localSpeciesId: "perenual:901",
+      externalSpeciesId: EXTERNAL_ID,
+      nextAction: "none",
+    });
+    expectSafeEvents(events);
+  });
+
+  it("an edited Perenual proposal is honestly re-labeled as a generic baseline", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    const { service } = harness((url) =>
+      routeOf(url).includes("species/details")
+        ? ok(detailsFor(EXTERNAL_ID)) // benchmark value [7] → proposal origin "perenual"
+        : ok(guidePageFor(EXTERNAL_ID, 1, 1)),
+    );
+    const draft = await service.previewExternalSpecies(EXTERNAL_ID);
+    expect(draft.proposal).toMatchObject({
+      origin: "perenual",
+      wateringIntervalDays: 7,
+    });
+    const editedInterval = 21; // user-confirmed value ≠ the provider's
+    const plant = await service.addExternalPlant({
+      draft,
+      confirmedWateringIntervalDays: editedInterval,
+    });
+    const speciesRow = await speciesRepository.get("perenual:901");
+    expect(speciesRow!.baselineOrigin).toBe("generic");
+    expect(speciesRow!.careBaseline.wateringIntervalDays).toBe(editedInterval);
+    expect(plant.activities[0]!.intervalDays).toBe(editedInterval);
+  });
+
+  it("a generic confirmation labels the baseline origin generic with the 14-day watering plan", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    const { service } = harness((url) => {
+      if (routeOf(url).includes("species/details")) {
+        return ok({ ...detailsFor(EXTERNAL_ID), watering_general_benchmark: { unit: "days", value: [2, 9] } });
+      }
+      return ok(fixtures.careGuideEmpty);
+    });
+    const draft = await service.previewExternalSpecies(EXTERNAL_ID);
+    const plant = await service.addExternalPlant({
+      draft,
+      confirmedWateringIntervalDays: 14,
+    });
+    expect(plant.activities[0]!.intervalDays).toBe(14);
+    expect((await speciesRepository.get("perenual:901"))!.baselineOrigin).toBe(
+      "generic",
+    );
+  });
+
+  it("rejects an out-of-domain confirmed interval before any write, silently", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    const { service, events } = harness((url) =>
+      routeOf(url).includes("species/details")
+        ? ok(detailsFor(EXTERNAL_ID))
+        : ok(guidePageFor(EXTERNAL_ID, 1, 1)),
+    );
+    const draft = await service.previewExternalSpecies(EXTERNAL_ID);
+    for (const invalid of [0, 121, 7.5, Number.NaN]) {
+      await expect(
+        service.addExternalPlant({ draft, confirmedWateringIntervalDays: invalid }),
+      ).rejects.toThrow(/interval/i);
+    }
+    expect(await speciesRepository.get("perenual:901")).toBeUndefined();
+    expect(await plantsRepository.list()).toHaveLength(0);
+    expect(
+      events.filter((event) => event.operation === "addExternalPlant"),
+    ).toHaveLength(0); // rejected before any mutation or event
+  });
+
+  it("a mid-transaction failure rolls back with no orphan species, plant, or snapshot", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    const { service, events } = harness((url) =>
+      routeOf(url).includes("species/details")
+        ? ok(detailsFor(EXTERNAL_ID))
+        : ok(guidePageFor(EXTERNAL_ID, 1, 1)),
+    );
+    const draft = await service.previewExternalSpecies(EXTERNAL_ID);
+    // Force a mid-transaction careInfo failure AFTER species+plant writes.
+    const brokenSnapshot = JSON.parse(
+      JSON.stringify({
+        id: null, // invalid IndexedDB key → put throws
+        speciesId: "perenual:901",
+        sourceId: "perenual",
+        sourceName: "Perenual",
+        sourceUrl: "https://www.perenual.com/",
+        fetchedAt: "2026-12-12T09:00:00.000Z",
+        externalSpeciesId: EXTERNAL_ID,
+        payload: { tips: [], careGuides: [] },
+      }),
+    );
+    await expect(
+      service.addExternalPlant({
+        draft,
+        confirmedWateringIntervalDays: 10,
+        snapshot: brokenSnapshot,
+      }),
+    ).rejects.toThrow();
+    expect(await speciesRepository.get("perenual:901")).toBeUndefined();
+    expect(await plantsRepository.list()).toHaveLength(0);
+    expect(
+      await careInfoRepository.bySpeciesAndSource("perenual:901", "perenual"),
+    ).toBeUndefined();
+    const addEvents = events.filter(
+      (event) => event.operation === "addExternalPlant",
+    );
+    expect(addEvents).toHaveLength(1);
+    expect(addEvents[0]).toMatchObject({
+      outcome: "failure",
+      code: "storage",
+      nextAction: "checkStorage",
+    });
+  });
+
+  it("adding the same external species twice is rejected without duplicates", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    const { service } = harness((url) =>
+      routeOf(url).includes("species/details")
+        ? ok(detailsFor(EXTERNAL_ID))
+        : ok(guidePageFor(EXTERNAL_ID, 1, 1)),
+    );
+    const draft = await service.previewExternalSpecies(EXTERNAL_ID);
+    await service.addExternalPlant({ draft, confirmedWateringIntervalDays: 10 });
+    await expect(
+      service.addExternalPlant({ draft, confirmedWateringIntervalDays: 10 }),
+    ).rejects.toThrow(/already/i);
+    // The first record is intact, no duplicate rows exist.
+    const species = await db.species.toArray();
+    expect(species.filter((row) => row.id === "perenual:901")).toHaveLength(1);
   });
 });
 

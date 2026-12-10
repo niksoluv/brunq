@@ -12,6 +12,7 @@ import {
   normalizeBotanical,
   parseCareGuidePage,
   parseSpeciesListPage,
+  proposalForDetails,
   resolveBotanicalMatch,
   type BotanicalMatchOutcome,
   type LocalSpeciesIdentity,
@@ -258,6 +259,54 @@ describe("parseCareGuidePage (data-model §3 CareGuideSection)", () => {
     expect(() => parseCareGuidePage(careGuideMissingId, 101)).toThrow();
     expect(() => parseCareGuidePage(careGuideNullData, 101)).toThrow();
     expect(() => parseCareGuidePage(careGuideMissingPagination, 101)).toThrow();
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* 003 US3 (T031) — starting-plan proposal derivation (data-model §4)   */
+/* ------------------------------------------------------------------ */
+
+describe("proposalForDetails (data-model §4 Starting Care Plan Proposal)", () => {
+  it("proposes the exact provider day interval, labeled Perenual", () => {
+    const proposal = proposalForDetails({
+      externalId: 901,
+      commonName: "Window Monstera",
+      scientificNames: ["Monstera deliciosa"],
+      wateringIntervalDays: 7,
+    });
+    expect(proposal).toEqual({
+      externalId: 901,
+      wateringIntervalDays: 7,
+      origin: "perenual",
+      activities: ["watering"],
+    });
+  });
+
+  it("recommends the labeled generic 14-day plan without any interval", () => {
+    const proposal = proposalForDetails({
+      externalId: 902,
+      commonName: "Fernmark Argentea",
+      scientificNames: ["Fernmark argentea"],
+    });
+    expect(proposal).toEqual({
+      externalId: 902,
+      wateringIntervalDays: 14,
+      origin: "generic",
+      activities: ["watering"],
+    });
+  });
+
+  it("never proposes another recurring activity besides watering", () => {
+    for (const details of [
+      mapSpeciesDetails(speciesDetailsFull, 101),
+      mapSpeciesDetails(speciesDetailsRangeBenchmark, 201),
+    ]) {
+      const proposal = proposalForDetails(details);
+      expect(proposal.activities).toEqual(["watering"]);
+      expect(proposal.wateringIntervalDays).toBeGreaterThanOrEqual(1);
+      expect(proposal.wateringIntervalDays).toBeLessThanOrEqual(120);
+      expect(proposal.origin === "perenual" || proposal.origin === "generic").toBe(true);
+    }
   });
 });
 

@@ -12,17 +12,15 @@
  */
 import type { PerenualErrorCode } from "./perenual";
 import { createPerenualClient, PerenualError, type PerenualClient } from "./perenual";
-import { resolveBotanicalMatch } from "./perenual-mapping";
 import {
-  careInfoRepository,
-  replaceSpeciesMatch,
-  settingsRepository,
-  speciesRepository,
-  type CareInfoRow,
-  type EnrichmentStatus,
-  type PerenualMatch,
-  type SpeciesRow,
-} from "../data/repositories";
+  findExternalDuplicate,
+  proposalForDetails,
+  resolveBotanicalMatch,
+  type StartingPlanProposal,
+} from "./perenual-mapping";
+import { addExternalSpeciesWithPlant, careInfoRepository, plantsRepository, replaceSpeciesMatch, settingsRepository, speciesRepository, newId, type CareGuideSection, type CareInfoRow, type EnrichmentStatus, type ExternalSpeciesSummary, type PerenualMatch, type PerenualSpeciesDetails, type PlantRow, type SpeciesRow } from "../data/repositories";
+import { adjustActivity, createCarePlan, todayISO } from "../domain/schedule";
+import type { ActivityType, ISODate } from "../domain/types";
 
 export interface CareInfoPayload {
   watering?: string;
@@ -251,6 +249,88 @@ export interface EnrichmentService {
    * ever updated and no automatic retry happens.
    */
   refreshPerenualSnapshot(localSpeciesId: string): Promise<CareInfoRow>;
+  /**
+   * First-page external search (US3/T034): connection-gated, first provider
+   * page only, annotated with likely local duplicates (retained ID first,
+   * then normalized botanical identity). Emits ONE sanitized event per
+   * underlying search; the query text itself never leaves the boundary.
+   */
+  searchExternalSpecies(query: string): Promise<ExternalSearchResult[]>;
+  /**
+   * External preview (US3/T035): validated species details + all guide
+   * pages for ONE external id (empty guides valid) with the starting-plan
+   * proposal (exact provider interval or labeled generic 14). Valid details
+   * are REQUIRED; one sanitized preview event per underlying preview.
+   */
+  previewExternalSpecies(externalId: number): Promise<ExternalSpeciesDraft>;
+  /**
+   * Transactional external-only add (US3/T036): species + new plant +
+   * optional preview snapshot in one repository transaction; never updates
+   * an existing plant. One sanitized addExternalPlant event on commit or
+   * rollback.
+   */
+  addExternalPlant(confirmed: ConfirmedExternalPlant): Promise<PlantRow>;
+}
+
+/** External search result with a likely-duplicate annotation (T034). */
+export interface ExternalSearchResult extends ExternalSpeciesSummary {
+  /** Local species id when this provider species is a likely duplicate. */
+  duplicateOfLocalSpeciesId?: string;
+}
+
+/** Starting-plan proposal (data-model §4). */
+export type ExternalSpeciesProposal = StartingPlanProposal;
+
+/**
+ * External preview draft (contract §External discovery and addition): the
+ * validated external identity, details, guides, source/retrieval metadata,
+ * and the editable starting-plan proposal.
+ */
+export interface ExternalSpeciesDraft {
+  summary: ExternalSpeciesSummary;
+  details: PerenualSpeciesDetails;
+  careGuides: CareGuideSection[];
+  sourceName: string;
+  sourceUrl: string;
+  fetchedAt: string;
+  proposal: ExternalSpeciesProposal;
+}
+
+/**
+ * User-confirmed external add (contract): the previewed draft plus the
+ * local-only optional plant name/location and the final confirmed watering
+ * interval. `snapshot` may explicitly be `null` (no cacheable preview) or a
+ * caller-supplied validated snapshot; by default the draft builds one.
+ */
+export interface ConfirmedExternalPlant {
+  draft: ExternalSpeciesDraft;
+  displayName?: string;
+  location?: string;
+  confirmedWateringIntervalDays: number;
+  snapshot?: CareInfoRow | null;
+}
+
+/** Shared module-level sink for ops outside the service instance (T039/T040). */
+let moduleDiagnostics: EnrichmentDiagnostics = (event) => {
+  console.info(`[enrichment] ${event.operation} ${event.outcome} → ${event.nextAction}`);
+};
+
+/** Re-points the module-level diagnostics sink (tests collect via this). */
+export function setEnrichmentDiagnostics(
+  diagnostics: EnrichmentDiagnostics | undefined,
+): void {
+  moduleDiagnostics = diagnostics ?? moduleDefaultSink();
+}
+
+function moduleDefaultSink(): EnrichmentDiagnostics {
+  return (event) => {
+    console.info(`[enrichment] ${event.operation} ${event.outcome} → ${event.nextAction}`);
+  };
+}
+
+/** One sanitized terminal diagnostic event from outside the service. */
+export function emitEnrichmentDiagnostics(event: EnrichmentDiagnosticEvent): void {
+  moduleDiagnostics(event);
 }
 
 export interface EnrichmentServiceDeps {
@@ -286,13 +366,13 @@ export function createEnrichmentService(deps: EnrichmentServiceDeps): Enrichment
   /** Safe next action for a failed provider call against a local species. */
   function emitProviderFailure(
     operation: EnrichmentOperation,
-    localSpeciesId: string,
+    localSpeciesId: string | undefined,
     error: unknown,
     externalSpeciesId?: number,
   ): void {
     const code = sanitizedCode(error);
     emit(operation, "failure", {
-      localSpeciesId,
+      ...(localSpeciesId !== undefined ? { localSpeciesId } : {}),
       ...(externalSpeciesId !== undefined ? { externalSpeciesId } : {}),
       ...(code !== undefined ? { code } : {}),
       ...(sanitizedStatus(error) !== undefined
@@ -444,6 +524,93 @@ export function createEnrichmentService(deps: EnrichmentServiceDeps): Enrichment
       nextAction: match.state === "needsSelection" ? "selectMatch" : "none",
     });
     return match;
+  }
+
+  /** Builds the external-only species row (data-model §2). */
+  function externalSpeciesRow(
+    confirmed: ConfirmedExternalPlant,
+    speciesLocalId: string,
+    checkedAt: string,
+  ): SpeciesRow {
+    const summary = confirmed.draft.summary;
+    // The baseline's origin follows the confirmed value's provenance: a
+    // provider-supplied confirmed interval keeps the proposal's origin; an
+    // edited value is an honest "generic"-labeled starting plan.
+    const confirmedMatchesProposal =
+      confirmed.confirmedWateringIntervalDays ===
+      confirmed.draft.proposal.wateringIntervalDays;
+    return {
+      id: speciesLocalId,
+      commonName: summary.commonName,
+      botanicalName: summary.scientificNames[0] ?? summary.commonName,
+      aliases: [...summary.otherNames],
+      careBaseline: { wateringIntervalDays: confirmed.confirmedWateringIntervalDays },
+      sourceNote: "Species content supplied by Perenual (perenual.com).",
+      catalogOrigin: "perenual",
+      baselineOrigin: confirmedMatchesProposal
+        ? confirmed.draft.proposal.origin
+        : "generic",
+      perenual: {
+        state: "matched",
+        selectedId: summary.id,
+        candidates: [],
+        matchedBy: "external",
+        checkedAt,
+      },
+    };
+  }
+
+  /** Builds the new plant row with the watering-only confirmed plan (§4). */
+  function externalPlantRow(
+    confirmed: ConfirmedExternalPlant,
+    speciesLocalId: string,
+  ): PlantRow {
+    const addedAt = todayISO();
+    const displayName =
+      confirmed.displayName !== undefined
+        ? confirmed.displayName.trim().slice(0, 60)
+        : "";
+    const location =
+      confirmed.location !== undefined
+        ? confirmed.location.trim().slice(0, 60)
+        : "";
+    return {
+      id: newId(),
+      speciesId: speciesLocalId,
+      ...(displayName.length > 0 ? { displayName } : {}),
+      ...(location.length > 0 ? { location } : {}),
+      addedAt,
+      activities: createCarePlan(
+        {
+          speciesId: speciesLocalId,
+          wateringIntervalDays: confirmed.confirmedWateringIntervalDays,
+          humidityCare: "none",
+        },
+        [],
+        addedAt,
+      ),
+    };
+  }
+
+  /** Builds the optional preview snapshot for the confirmed draft. */
+  function externalSnapshotRow(
+    confirmed: ConfirmedExternalPlant,
+    speciesLocalId: string,
+  ): CareInfoRow {
+    return {
+      id: `${speciesLocalId}::perenual`,
+      speciesId: speciesLocalId,
+      sourceId: "perenual",
+      sourceName: "Perenual",
+      sourceUrl: "https://www.perenual.com/",
+      fetchedAt: confirmed.draft.fetchedAt,
+      externalSpeciesId: confirmed.draft.summary.id,
+      payload: {
+        tips: [],
+        speciesDetails: confirmed.draft.details,
+        careGuides: confirmed.draft.careGuides,
+      },
+    };
   }
 
   /**
@@ -650,6 +817,120 @@ export function createEnrichmentService(deps: EnrichmentServiceDeps): Enrichment
       });
     },
 
+    async searchExternalSpecies(query: string): Promise<ExternalSearchResult[]> {
+      await requireConnection();
+      const settings = await settingsRepository.get();
+      // Duplicate detection runs over ALL local species rows (bundled and
+      // external-only) — retained provider id first, then botanical identity.
+      const locals = (await speciesRepository.all()).map((row) => ({
+        id: row.id,
+        botanicalName: row.botanicalName,
+        perenualId:
+          row.perenual?.state === "matched"
+            ? row.perenual.selectedId
+            : undefined,
+      }));
+      try {
+        // Only the search term leaves the device (FR-005); page 1 only, no
+        // personal plant data in the request or the diagnostics.
+        const page = await deps.client.searchSpecies(
+          settings.enrichmentApiKey ?? "",
+          query,
+        );
+        const results: ExternalSearchResult[] = page.results.map((summary) => {
+          const duplicateOfLocalSpeciesId =
+            findExternalDuplicate(summary, locals);
+          return duplicateOfLocalSpeciesId === null
+            ? { ...summary }
+            : { ...summary, duplicateOfLocalSpeciesId };
+        });
+        emit("search", "success", { nextAction: "none" });
+        return results;
+      } catch (error: unknown) {
+        await persistBlock(error);
+        emitProviderFailure("search", undefined, error);
+        throw error;
+      }
+    },
+
+    async previewExternalSpecies(externalId: number): Promise<ExternalSpeciesDraft> {
+      await requireConnection();
+      const settings = await settingsRepository.get();
+      const credential = settings.enrichmentApiKey ?? "";
+      try {
+        // Valid details are REQUIRED; an empty guide array is acceptable.
+        const details = await deps.client.getSpeciesDetails(credential, externalId);
+        const careGuides = await deps.client.getCareGuides(credential, externalId);
+        const draft: ExternalSpeciesDraft = {
+          summary: {
+            id: externalId,
+            commonName: details.commonName,
+            scientificNames: details.scientificNames,
+            otherNames: [],
+          },
+          details,
+          careGuides,
+          sourceName: "Perenual",
+          sourceUrl: "https://www.perenual.com/",
+          fetchedAt: now(),
+          proposal: proposalForDetails(details),
+        };
+        emit("preview", "success", {
+          externalSpeciesId: externalId,
+          nextAction: "none",
+        });
+        return draft;
+      } catch (error: unknown) {
+        await persistBlock(error);
+        emitProviderFailure("preview", undefined, error, externalId);
+        throw error;
+      }
+    },
+
+    async addExternalPlant(confirmed: ConfirmedExternalPlant): Promise<PlantRow> {
+      const externalId = confirmed.draft.summary.id;
+      const speciesLocalId = `perenual:${externalId}`;
+      // The confirmed watering interval is explicit and bound to 1–120 (§4);
+      // a rejected confirmation mutates nothing and stays eventless.
+      if (
+        !Number.isInteger(confirmed.confirmedWateringIntervalDays) ||
+        confirmed.confirmedWateringIntervalDays < 1 ||
+        confirmed.confirmedWateringIntervalDays > 120
+      ) {
+        throw new Error(
+          "The confirmed watering interval must be a whole number from 1 to 120 days.",
+        );
+      }
+      const snapshot =
+        confirmed.snapshot === undefined
+          ? externalSnapshotRow(confirmed, speciesLocalId)
+          : confirmed.snapshot;
+      const speciesRow = externalSpeciesRow(confirmed, speciesLocalId, now());
+      const plantRow = externalPlantRow(confirmed, speciesLocalId);
+      try {
+        await addExternalSpeciesWithPlant({
+          species: speciesRow,
+          plant: plantRow,
+          snapshot,
+        });
+        emit("addExternalPlant", "success", {
+          localSpeciesId: speciesLocalId,
+          externalSpeciesId: externalId,
+          nextAction: "none",
+        });
+        return plantRow;
+      } catch (error: unknown) {
+        void error;
+        emit("addExternalPlant", "failure", {
+          localSpeciesId: speciesLocalId,
+          externalSpeciesId: externalId,
+          code: "storage",
+          nextAction: "checkStorage",
+        });
+        throw error;
+      }
+    },
+
     async ensurePerenualSnapshot(localSpeciesId: string): Promise<CareInfoRow | null> {
       const species = await loadSpecies(localSpeciesId);
       const match = species.perenual;
@@ -741,6 +1022,86 @@ export function createEnrichmentService(deps: EnrichmentServiceDeps): Enrichment
       return row;
     },
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* T040 — manual addition of a missing recurring activity (US3)         */
+/* ------------------------------------------------------------------ */
+
+/** PlantActivity types that may be ADDED manually; watering always exists. */
+const MANUAL_ACTIVITY_TYPES: readonly ActivityType[] = [
+  "fertilizing",
+  "repotting",
+  "humidity",
+];
+
+/**
+ * Adds ONE user-selected missing activity with an explicit interval
+ * (US3/T040, quickstart §4.7): anchored at the current date through the
+ * existing scheduling rule, narrow plants update, every existing activity
+ * and all history preserved, nothing added by default. A rejected input
+ * (invalid interval, duplicate type, non-addable type) mutates nothing and
+ * stays eventless; a failed write emits ONE sanitized addActivity failure
+ * event with safe species identity and no plant personal data.
+ */
+export async function addManualActivity(
+  input: {
+    plant: PlantRow;
+    type: ActivityType;
+    intervalDays: number;
+  },
+  options: { diagnostics?: EnrichmentDiagnostics; today?: ISODate } = {},
+): Promise<PlantRow> {
+  const emitEvent = options.diagnostics ?? moduleDiagnostics;
+  if (!MANUAL_ACTIVITY_TYPES.includes(input.type)) {
+    throw new Error(`A "${input.type}" activity cannot be added manually.`);
+  }
+  if (
+    !Number.isInteger(input.intervalDays) ||
+    input.intervalDays < 1 ||
+    input.intervalDays > 365
+  ) {
+    throw new Error("The interval must be a whole number of days from 1 to 365.");
+  }
+  if (input.plant.activities.some((activity) => activity.type === input.type)) {
+    throw new Error(
+      `This plant already has a ${input.type} activity — adjust it instead.`,
+    );
+  }
+  const today = options.today ?? todayISO();
+  const anchored = adjustActivity(
+    {
+      type: input.type,
+      intervalDays: input.intervalDays,
+      lastCompletedAt: null,
+      nextDueAt: today,
+    },
+    input.intervalDays,
+    today,
+  );
+  const activities = [...input.plant.activities, anchored];
+  try {
+    await plantsRepository.update(input.plant.id, { activities });
+    emitEvent({
+      operation: "addActivity",
+      outcome: "success",
+      at: new Date().toISOString(),
+      localSpeciesId: input.plant.speciesId ?? undefined,
+      nextAction: "none",
+    });
+    return { ...input.plant, activities };
+  } catch (error: unknown) {
+    void error;
+    emitEvent({
+      operation: "addActivity",
+      outcome: "failure",
+      at: new Date().toISOString(),
+      localSpeciesId: input.plant.speciesId ?? undefined,
+      code: "storage",
+      nextAction: "checkStorage",
+    });
+    throw error;
+  }
 }
 
 let productionService: EnrichmentService | undefined;

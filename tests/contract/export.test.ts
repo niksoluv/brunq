@@ -13,7 +13,9 @@ import {
   validateBackupJson,
   importBackup,
   type BackupDocument,
+  type BackupExternalSpecies,
 } from "../../src/data/export";
+import { setEnrichmentDiagnostics, type EnrichmentDiagnosticEvent } from "../../src/services/enrichment";
 
 beforeEach(async () => {
   await db.plants.clear();
@@ -59,7 +61,8 @@ describe("exportCollection (FR-013, export-format.md)", () => {
     await seedTwo();
     const doc = await exportCollection();
     expect(doc.format).toBe("brunq2.0-backup");
-    expect(doc.version).toBe(1);
+    // US3 T039: backups are version 2 (with externalSpecies) from now on.
+    expect(doc.version).toBe(2);
     expect(doc.exportedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(doc.plants).toHaveLength(2);
     const first = doc.plants.find((p) => p.id === "11111111-1111-4111-8111-111111111111")!;
@@ -115,7 +118,8 @@ describe("validateBackup (export-format.md invariants 1–6)", () => {
   });
 
   it("reports a specific error for an unsupported version", () => {
-    const result = validateBackup({ ...valid, version: 2 });
+    // US3 T039: v2 is now SUPPORTED; the rejected version becomes 3+.
+    const result = validateBackup({ ...valid, version: 3 });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toMatch(/version/i);
   });
@@ -227,5 +231,269 @@ describe("importBackup (replace-all, rule 4 re-computation)", () => {
     const entries = await careLogRepository.byPlant("11111111-1111-4111-8111-111111111111");
     expect(entries).toHaveLength(1);
     expect(entries[0]!.note).toBe("thoroughly");
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* 003 US3 (T033) — backup v2: external-only species portability        */
+/* ------------------------------------------------------------------ */
+
+function externalSpeciesRow(selectedId: number): Record<string, unknown> {
+  return {
+    id: `perenual:${selectedId}`,
+    commonName: "Window Monstera",
+    botanicalName: "Monstera deliciosa",
+    aliases: ["window friend"],
+    careBaseline: { wateringIntervalDays: selectedId === 901 ? 10 : 14 },
+    sourceNote: "Species content supplied by Perenual (perenual.com).",
+    catalogOrigin: "perenual",
+    baselineOrigin: "perenual",
+    perenual: {
+      state: "matched",
+      selectedId,
+      candidates: [],
+      matchedBy: "external",
+      checkedAt: "2026-12-12T08:00:00.000Z",
+    },
+  };
+}
+
+async function seedExternalCollection(): Promise<void> {
+  // Bundled plant + TWO external species; only one is plant-referenced.
+  await db.species.put(externalSpeciesRow(901) as never);
+  await db.species.put(externalSpeciesRow(902) as never); // unreferenced
+  await db.plants.put({
+    id: "ext-plant-1",
+    speciesId: "perenual:901",
+    displayName: "Fernmark pot",
+    location: "bedroom",
+    addedAt: "2026-12-12",
+    activities: [
+      { type: "watering", intervalDays: 10, lastCompletedAt: null, nextDueAt: "2026-12-22" },
+    ],
+  });
+  await db.plants.put({
+    id: "bund-plant-1",
+    speciesId: "monstera-deliciosa",
+    addedAt: "2026-12-01",
+    activities: [
+      { type: "watering", intervalDays: 7, lastCompletedAt: null, nextDueAt: "2026-12-08" },
+    ],
+  });
+}
+
+describe("backup v2 export (003 T039, storage-export.md)", () => {
+  it("writes version 2 with only the referenced external definitions", async () => {
+    await seedExternalCollection();
+    const doc = await exportCollection();
+    expect(doc.version).toBe(2);
+    expect(doc.externalSpecies).toHaveLength(1); // 902 is unreferenced
+    const entry = doc.externalSpecies![0]!;
+    expect(entry).toEqual({
+      id: "perenual:901",
+      selectedPerenualId: 901,
+      commonName: "Window Monstera",
+      botanicalName: "Monstera deliciosa",
+      aliases: ["window friend"],
+      careBaseline: { wateringIntervalDays: 10 },
+      baselineOrigin: "perenual",
+      sourceNote: "Species content supplied by Perenual (perenual.com).",
+      catalogOrigin: "perenual",
+    } satisfies BackupExternalSpecies);
+    // No candidates, snapshots, connection status, or credentials.
+    expect(JSON.stringify(doc)).not.toContain("candidates");
+    expect(JSON.stringify(doc)).not.toContain("careGuides");
+  });
+
+  it("exports v2 with an empty external species list when none referenced", async () => {
+    await seedTwo();
+    const doc = await exportCollection();
+    expect(doc.version).toBe(2);
+    expect(doc.externalSpecies).toEqual([]);
+    expect(validateBackup(doc).ok).toBe(true);
+  });
+
+  it("keeps credentials, authenticated URLs, and cache payloads out of the backup", async () => {
+    await seedExternalCollection();
+    await db.settings.put({
+      id: "settings",
+      notificationsEnabled: false,
+      enrichmentApiKey: "sentinel-not-a-real-credential",
+      enrichmentEnabled: true,
+      enrichmentStatus: "connected",
+      enrichmentStatusAt: "2026-12-12T08:00:00.000Z",
+    });
+    await db.careInfo.put({
+      id: "perenual:901::perenual",
+      speciesId: "perenual:901",
+      sourceId: "perenual",
+      sourceName: "Perenual",
+      sourceUrl: "https://www.perenual.com/",
+      fetchedAt: "2026-12-12T09:00:00.000Z",
+      externalSpeciesId: 901,
+      payload: { tips: [], speciesDetails: { externalId: 901, commonName: "Window Monstera", scientificNames: ["Monstera deliciosa"] }, careGuides: [] },
+    });
+    const json = JSON.stringify(await exportCollection());
+    expect(json).not.toContain("sentinel-not-a-real-credential");
+    expect(json).not.toContain("/api/");
+    expect(json).not.toContain("speciesDetails");
+    expect(json).not.toContain("enrichmentApiKey");
+    expect(json).not.toContain("enrichmentStatus");
+  });
+});
+
+describe("backup v2 import (003 T039)", () => {
+  it("round-trips external species, plants, and schedules; keeps bundled records and settings", async () => {
+    await seedExternalCollection();
+    const settingsBefore = await settingsRepository.get();
+    await db.settings.put({ ...settingsBefore, enrichmentApiKey: "sentinel-not-a-real-credential" });
+    const doc = JSON.parse(JSON.stringify(await exportCollection()));
+    const plantsBefore = doc.plants as { id: string; activities: unknown }[];
+    const logsBefore = await db.careLog.toArray();
+    void logsBefore;
+
+    // Wipe user data EXCEPT the bundled catalog and settings to simulate a
+    // fresh device with only the bundled base.
+    await db.plants.clear();
+    await db.careLog.clear();
+    await db.careInfo.clear();
+    for (const row of await db.species.toArray()) {
+      if (row.catalogOrigin === "perenual" || row.id.startsWith("perenual:")) {
+        await db.species.delete(row.id);
+      }
+    }
+    expect((await plantsRepository.list()).length).toBe(0);
+
+    const restored = validateBackup(doc);
+    if (!restored.ok) throw new Error(restored.error);
+    await importBackup(restored.document);
+
+    // The external-only species identity was restored before references were
+    // resolved; plants keep names, identity, and their schedule offline.
+    const speciesRow = await db.species.get("perenual:901");
+    expect(speciesRow).toMatchObject({
+      id: "perenual:901",
+      catalogOrigin: "perenual",
+      baselineOrigin: "perenual",
+    });
+    expect(speciesRow!.perenual).toMatchObject({
+      state: "matched",
+      selectedId: 901,
+      matchedBy: "external",
+    });
+    expect(speciesRow!.perenual!.candidates).toEqual([]); // never restored
+    const plant = (await plantsRepository.get("ext-plant-1"))!;
+    expect(JSON.stringify(plant.activities)).toBe(
+      JSON.stringify((plantsBefore as { id: string; activities: unknown }[]).find((p) => p.id === "ext-plant-1")!.activities),
+    );
+    expect(plant.speciesId).toBe("perenual:901");
+    // Bundled records were never touched or reseeded.
+    expect(await db.species.get("monstera-deliciosa")).not.toBeUndefined();
+    expect((await db.species.toArray()).filter((row) => row.catalogOrigin === "perenual")).toHaveLength(1);
+    // Settings and the credential survive every import.
+    expect((await settingsRepository.get()).enrichmentApiKey).toBe("sentinel-not-a-real-credential");
+    // Care-info caches were cleared atomically with the import.
+    expect(await db.careInfo.count()).toBe(0);
+    // The imported external plant resolves from its imported species.
+    expect(plant.speciesId !== null && speciesRow !== undefined).toBe(true);
+  });
+
+  it("rejects an unresolved external reference before any mutation, with one failure event", async () => {
+    await seedExternalCollection();
+    const events: EnrichmentDiagnosticEvent[] = [];
+    setEnrichmentDiagnostics((event) => events.push(event));
+    const doc = JSON.parse(JSON.stringify(await exportCollection()));
+    doc.plants[0]!.speciesId = "perenual:999"; // no such exported definition
+    expect(validateBackup(doc).ok).toBe(false);
+    const plantsBefore = JSON.stringify(await db.plants.toArray());
+    const speciesBefore = JSON.stringify(await db.species.toArray());
+    const logsBefore = JSON.stringify(await db.careLog.toArray());
+    await expect(importBackup(doc)).rejects.toThrow(/perenual:999/i);
+    expect(JSON.stringify(await db.plants.toArray())).toBe(plantsBefore);
+    expect(JSON.stringify(await db.species.toArray())).toBe(speciesBefore);
+    expect(JSON.stringify(await db.careLog.toArray())).toBe(logsBefore);
+    const importEvents = events.filter((event) => event.operation === "importBackup");
+    expect(importEvents).toHaveLength(1);
+    expect(importEvents[0]).toMatchObject({ outcome: "failure", nextAction: "checkBackup" });
+    // No backup contents leak through diagnostics.
+    expect(JSON.stringify(events)).not.toContain("Fernmark pot");
+  });
+
+  it("names the exact field for malformed external species entries", async () => {
+    await seedExternalCollection();
+    const doc = JSON.parse(JSON.stringify(await exportCollection()));
+
+    const badWatering = JSON.parse(JSON.stringify(doc));
+    badWatering.externalSpecies[0]!.careBaseline.wateringIntervalDays = 0;
+    const wateringResult = validateBackup(badWatering);
+    expect(wateringResult.ok).toBe(false);
+    if (!wateringResult.ok) expect(wateringResult.error).toMatch(/wateringIntervalDays/);
+
+    const badOrigin = JSON.parse(JSON.stringify(doc));
+    badOrigin.externalSpecies[0]!.baselineOrigin = "bundled";
+    const originResult = validateBackup(badOrigin);
+    expect(originResult.ok).toBe(false);
+    if (!originResult.ok) expect(originResult.error).toMatch(/baselineOrigin/);
+
+    const badId = JSON.parse(JSON.stringify(doc));
+    badId.externalSpecies[0]!.selectedPerenualId = 999; // does not match the id suffix
+    const idResult = validateBackup(badId);
+    expect(idResult.ok).toBe(false);
+    if (!idResult.ok) expect(idResult.error).toMatch(/selectedPerenualId/);
+  });
+
+  it("stays v1-compatible: unknown slugs degrade, external-only species are cleared, settings retained", async () => {
+    await seedExternalCollection();
+    const v1Doc = {
+      format: "brunq2.0-backup" as const,
+      version: 1 as const,
+      exportedAt: "2026-12-01T10:00:00.000Z",
+      plants: [
+        {
+          id: "old-bundled",
+          speciesId: "monstera-deliciosa",
+          addedAt: "2026-12-01",
+          activities: [
+            { type: "watering" as const, intervalDays: 7, lastCompletedAt: null, nextDueAt: "2026-12-08" },
+          ],
+          logEntries: [],
+        },
+        {
+          id: "old-unknown",
+          speciesId: "no-such-species",
+          addedAt: "2026-12-02",
+          activities: [
+            { type: "watering" as const, intervalDays: 14, lastCompletedAt: null, nextDueAt: "2026-12-16" },
+          ],
+          logEntries: [],
+        },
+      ],
+    };
+    expect(validateBackup(v1Doc).ok).toBe(true);
+    await importBackup(v1Doc);
+    const plants = await plantsRepository.list();
+    expect(plants).toHaveLength(2);
+    expect(plants.find((p) => p.id === "old-unknown")!.speciesId).toBeNull();
+    // The previous external-only set is removed as part of the replace-all.
+    expect((await db.species.toArray()).filter((row) => row.catalogOrigin === "perenual")).toHaveLength(0);
+    // Settings survive.
+    expect((await settingsRepository.get()).enrichmentApiKey).toBeUndefined();
+  });
+
+  it("emits exactly one sanitized importBackup success event per import", async () => {
+    await seedExternalCollection();
+    const events: EnrichmentDiagnosticEvent[] = [];
+    setEnrichmentDiagnostics((event) => events.push(event));
+    const doc = JSON.parse(JSON.stringify(await exportCollection()));
+    const restored = validateBackup(doc);
+    if (!restored.ok) throw new Error(restored.error);
+    await importBackup(restored.document);
+    const importEvents = events.filter((event) => event.operation === "importBackup");
+    expect(importEvents).toHaveLength(1);
+    expect(importEvents[0]).toMatchObject({ outcome: "success", nextAction: "none" });
+    // The event carries no backup contents (plant names, locations, species).
+    expect(JSON.stringify(events)).not.toContain("Fernmark pot");
+    expect(JSON.stringify(events)).not.toContain("Window Monstera");
+    setEnrichmentDiagnostics(undefined);
   });
 });

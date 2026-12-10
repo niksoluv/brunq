@@ -130,6 +130,44 @@ export async function replaceSpeciesMatch(
   });
 }
 
+/* ------------------------------------------------------------------ */
+/* external-only species + plant creation (US3, data-model §2/§4)       */
+/* ------------------------------------------------------------------ */
+
+export interface ExternalSpeciesPlantCreation {
+  /** The validated external-only species row (`perenual:<selectedId>`). */
+  species: SpeciesRow;
+  /** The brand-new plant row; an existing plant is never written. */
+  plant: PlantRow;
+  /** Optional already-validated preview snapshot to cache atomically. */
+  snapshot: CareInfoRow | null;
+}
+
+/**
+ * US3 transactional add (storage-export contract): writes the external-only
+ * species, the new plant, and any preview snapshot in ONE Dexie transaction
+ * over species+plants+careInfo — a failure rolls all three back so no orphan
+ * species/plant/snapshot can survive. It NEVER updates an existing plant.
+ */
+export async function addExternalSpeciesWithPlant(
+  input: ExternalSpeciesPlantCreation,
+): Promise<{ species: SpeciesRow; plant: PlantRow }> {
+  await db.transaction("rw", db.species, db.plants, db.careInfo, async () => {
+    if ((await db.species.get(input.species.id)) !== undefined) {
+      throw new Error(`Species ${input.species.id} already exists on this device.`);
+    }
+    if ((await db.plants.get(input.plant.id)) !== undefined) {
+      throw new Error(`Plant ${input.plant.id} already exists on this device.`);
+    }
+    await db.species.add(input.species);
+    await db.plants.add(input.plant);
+    if (input.snapshot !== null) {
+      await db.careInfo.put(input.snapshot);
+    }
+  });
+  return { species: input.species, plant: input.plant };
+}
+
 /** Storage contract rule 1: first-run seeding, idempotent.
  *  Single-flight promise + bulkPut: React StrictMode (dev) fires the
  *  seeding effect twice concurrently; without dedup both calls pass the

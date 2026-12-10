@@ -193,6 +193,12 @@ function requireConfigured(credential: string, operation: PerenualOperation): vo
   }
 }
 
+/**
+ * Rejects non-positive/non-integer local species IDs BEFORE a route is built.
+ * Reuses the sanitized "badRequest" code for these invalid LOCAL arguments
+ * (orchestrator misuse); it is never emitted for a real HTTP 400 response,
+ * which maps to "badRequest" in statusError below without a request problem.
+ */
 function requireSpeciesId(externalId: number, operation: PerenualOperation): void {
   if (!Number.isInteger(externalId) || externalId < 1) {
     throw new PerenualError("badRequest", operation);

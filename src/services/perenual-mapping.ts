@@ -2,16 +2,20 @@
  * Pure Perenual response validation and mapping (003 T012).
  *
  * Shapes follow data-model.md §2 (ExternalSpeciesSummary) and §3
- * (PerenualSpeciesDetails, CareGuideSection). The layer is pure: no fetch,
- * no persistence, no timestamps, and no logging — thrown messages name only
- * the failing field path, never provider content, and unknown provider
- * fields (images, filters) are dropped.
+ * (PerenualSpeciesDetails, CareGuideSection). All raw response parsers assume
+ * a FLAT top-level object (details responses have no `data[]` envelope,
+ * unlike the paginated list/guide envelopes) — this mapping is adapter policy
+ * until the T045 opt-in live smoke test confirms the real success shape.
+ *
+ * The layer is pure: no fetch, no persistence, no timestamps, and no logging —
+ * thrown messages name only the failing field path, never provider content,
+ * and unknown provider fields (images, filters) are dropped.
  */
 import type {
   CareGuideSection,
   ExternalSpeciesSummary,
   PerenualSpeciesDetails,
-} from "../data/repositories";
+} from "../data/db";
 
 /* ------------------------------------------------------------------ */
 /* result shapes                                                       */

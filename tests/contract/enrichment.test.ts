@@ -1,14 +1,32 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import Dexie from "dexie";
 import {
   careInfoRepository,
   db,
   ensureSeeded,
+  plantsRepository,
+  settingsRepository,
   speciesRepository,
+  type CareInfoRow,
+  type PlantRow,
 } from "../../src/data/repositories";
 import {
   bundledCareInfo,
   getCareInfo,
 } from "../../src/services/enrichment";
+import {
+  createEnrichmentService,
+  EnrichmentGateError,
+  type EnrichmentDiagnosticEvent,
+  type EnrichmentService,
+} from "../../src/services/enrichment";
+import {
+  createPerenualClient,
+  PerenualError,
+  type PerenualFetch,
+} from "../../src/services/perenual";
+import * as fixtures from "../fixtures/perenual";
+import { SENTINEL_CREDENTIAL } from "../fixtures/perenual";
 
 async function monstera() {
   const species = await speciesRepository.get("monstera-deliciosa");
@@ -16,10 +34,245 @@ async function monstera() {
   return species;
 }
 
-beforeEach(async () => {
+/** Fresh per-test database state: close, delete the store, reseed. */
+async function freshDb(): Promise<void> {
+  db.close();
+  await Dexie.delete("brunq-plant-care");
+  await db.open();
   await ensureSeeded();
-  await db.careInfo.clear();
+}
+
+beforeEach(async () => {
+  await freshDb();
 });
+
+/* ------------------------------------------------------------------ */
+/* synthetic provider stub (003) — response JSON only, never real I/O  */
+/* ------------------------------------------------------------------ */
+
+const MONSTERA_BOTANICAL = "Monstera deliciosa";
+const PLANT_NICKNAME = "Big monstera";
+const PLANT_LOCATION = "living room";
+/** A second distinct synthetic sentinel for replacement flows. */
+const REPLACEMENT_CREDENTIAL = "sentinel-not-the-saved-credential";
+const EXTERNAL_ID = 901;
+
+interface RawItem {
+  id: number;
+  common_name: string;
+  scientific_name: string[];
+  other_name?: string[] | null;
+}
+
+function rawItem(id: number, common: string, scientific: string[]): RawItem {
+  return { id, common_name: common, scientific_name: scientific, other_name: null };
+}
+
+function listPageOf(items: RawItem[]): unknown {
+  return { current_page: 1, last_page: 1, total: items.length, data: items };
+}
+
+function detailsFor(externalId: number): unknown {
+  return {
+    id: externalId,
+    common_name: "Window Monstera",
+    scientific_name: [MONSTERA_BOTANICAL],
+    description: "A synthetic window monstera description.",
+    family: "Araceae",
+    type: "Climbing evergreen",
+    cycle: "Perennial",
+    watering: "Average water needs",
+    watering_general_benchmark: { unit: "days", value: [7] },
+    sunlight: ["Bright indirect"],
+    care_level: "Easy",
+  };
+}
+
+function guidePageFor(externalId: number, page: number, lastPage: number): unknown {
+  return {
+    current_page: page,
+    last_page: lastPage,
+    total: lastPage,
+    data: [
+      {
+        species_id: externalId,
+        section: [
+          {
+            id: 7000 + page,
+            type: "watering",
+            description: `Synthetic watering guidance, page ${page}.`,
+          },
+        ],
+      },
+    ],
+  };
+}
+
+interface ProviderStub {
+  fetch: PerenualFetch;
+  calls: string[];
+}
+
+/**
+ * Stub transport: every call is answered from the route map, so no test ever
+ * performs real network I/O. Unknown routes answer with a service error.
+ */
+function providerStub(
+  respond: (url: URL, callIndex: number) => Response | undefined,
+): ProviderStub {
+  const calls: string[] = [];
+  const fetch: PerenualFetch = (url) => {
+    calls.push(url);
+    const parsed = new URL(url);
+    const answer = respond(parsed, calls.length);
+    return Promise.resolve(answer ?? ok({}, 500));
+  };
+  return { fetch, calls };
+}
+
+function ok(body: unknown, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: () => Promise.resolve(body),
+  } as unknown as Response;
+}
+
+function routeOf(url: URL): string {
+  return url.pathname;
+}
+
+function searchRouteCalls(calls: string[]): URL[] {
+  return calls
+    .filter((call) => routeOf(new URL(call)).includes("species-list"))
+    .map((call) => new URL(call));
+}
+
+function detailRouteCalls(calls: string[]): URL[] {
+  return calls
+    .filter((call) => routeOf(new URL(call)).includes("species/details"))
+    .map((call) => new URL(call));
+}
+
+function guideRouteCalls(calls: string[]): URL[] {
+  return calls
+    .filter((call) => routeOf(new URL(call)).includes("care-guide-list"))
+    .map((call) => new URL(call));
+}
+
+interface ServiceHarness {
+  service: EnrichmentService;
+  events: EnrichmentDiagnosticEvent[];
+  calls: string[];
+}
+
+function harness(
+  respond: (url: URL, callIndex: number) => Response | undefined,
+): ServiceHarness {
+  const events: EnrichmentDiagnosticEvent[] = [];
+  const { fetch, calls } = providerStub(respond);
+  const service = createEnrichmentService({
+    client: createPerenualClient({ fetch }),
+    online: () => true,
+    diagnostics: (event) => events.push(event),
+  });
+  return { service, events, calls };
+}
+
+/** Connects... no longer needed inline below; tests seed settings directly. */
+
+/** One exact-match provider: list → details id → two declared guide pages. */
+function exactProvider(): ServiceHarness {
+  let guideCalls = 0;
+  return harness((url) => {
+    if (routeOf(url).includes("species-list")) {
+      return ok(listPageOf([rawItem(EXTERNAL_ID, "Window Monstera", [MONSTERA_BOTANICAL])]));
+    }
+    if (routeOf(url).includes("species/details")) {
+      return ok(detailsFor(EXTERNAL_ID));
+    }
+    if (routeOf(url).includes("care-guide-list")) {
+      guideCalls += 1;
+      return ok(guidePageFor(EXTERNAL_ID, guideCalls, 2));
+    }
+    return undefined;
+  });
+}
+
+const MONSTERA_ID = "monstera-deliciosa";
+
+async function seedConnectedConfiguration(
+  credential: string = SENTINEL_CREDENTIAL,
+): Promise<void> {
+  await settingsRepository.update({
+    enrichmentApiKey: credential,
+    enrichmentEnabled: true,
+    enrichmentStatus: "connected",
+    enrichmentStatusAt: "2026-12-10T08:00:00.000Z",
+  });
+}
+
+/** Writes a botanically confirmed match record directly on the species row. */
+async function seedConfirmedMatch(externalId: number = EXTERNAL_ID): Promise<void> {
+  await db.species.update(MONSTERA_ID, {
+    perenual: {
+      state: "matched",
+      selectedId: externalId,
+      candidates: [],
+      matchedBy: "botanical",
+      checkedAt: "2026-12-10T08:30:00.000Z",
+    },
+  });
+}
+
+async function cachedPerenualRow(
+  externalId: number = EXTERNAL_ID,
+  fetchedAt = "2026-12-10T09:00:00.000Z",
+): Promise<CareInfoRow> {  const row: CareInfoRow = {
+    id: `${MONSTERA_ID}::perenual`,
+    speciesId: MONSTERA_ID,
+    sourceId: "perenual",
+    sourceName: "Perenual",
+    sourceUrl: "https://www.perenual.com/",
+    fetchedAt,
+    externalSpeciesId: externalId,
+    payload: {
+      tips: [],
+      speciesDetails: {
+        externalId,
+        commonName: "Window Monstera",
+        scientificNames: [MONSTERA_BOTANICAL],
+        description: "Synthetic cached details.",
+      },
+      careGuides: [
+        { id: "7100", type: "watering", description: "Synthetic cached guide." },
+      ],
+    },
+  };
+  await careInfoRepository.upsert(row);
+  return row;
+}
+
+async function addTrackedPlant(): Promise<PlantRow> {
+  const plant: PlantRow = {
+    id: "enrich-plant",
+    speciesId: MONSTERA_ID,
+    displayName: PLANT_NICKNAME,
+    location: PLANT_LOCATION,
+    addedAt: "2026-12-01",
+    activities: [
+      { type: "watering", intervalDays: 7, lastCompletedAt: null, nextDueAt: "2026-12-08" },
+      {
+        type: "fertilizing",
+        intervalDays: 30,
+        lastCompletedAt: "2026-11-20",
+        nextDueAt: "2026-12-20",
+      },
+    ],
+  };
+  await plantsRepository.add(plant);
+  return plant;
+}
 
 describe("bundledCareInfo adapter (FR-008, FR-009)", () => {
   it("derives water/light/temperature info from the species baseline", async () => {
@@ -64,3 +317,684 @@ describe("getCareInfo cache-first flow (FR-010)", () => {
     expect(second.payload.tips).toContain("manually-added tip");
   });
 });
+
+/* ------------------------------------------------------------------ */
+/* 003 US1 — connection lifecycle (contracts/enrichment-service.md)     */
+/* ------------------------------------------------------------------ */
+
+/** Allowed diagnostic fields (contract: never credentials/URLs/bodies). */
+const ALLOWED_EVENT_KEYS = new Set([
+  "operation",
+  "outcome",
+  "at",
+  "localSpeciesId",
+  "externalSpeciesId",
+  "code",
+  "httpStatus",
+  "nextAction",
+]);
+
+function expectSafeEvents(events: EnrichmentDiagnosticEvent[]): void {
+  for (const event of events) {
+    for (const key of Object.keys(event)) {
+      expect(ALLOWED_EVENT_KEYS.has(key)).toBe(true);
+    }
+    expect(event.at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+    expect(typeof event.operation).toBe("string");
+    expect(typeof event.outcome).toBe("string");
+    expect(typeof event.nextAction).toBe("string");
+  }
+  const serialized = JSON.stringify(events);
+  // No credential sentinel, no authenticated/public request URL, no raw body.
+  expect(serialized).not.toContain(SENTINEL_CREDENTIAL);
+  expect(serialized).not.toContain(REPLACEMENT_CREDENTIAL);
+  expect(serialized).not.toContain("perenual.com/api");
+  expect(serialized).not.toContain("Missing API Key");
+}
+
+describe("003 US1 connection lifecycle (connect / disable / remove)", () => {
+  it("validates first, then stores the credential enabled and connected with one success event", async () => {
+    const { service, events, calls } = harness((url) => {
+      if (routeOf(url).includes("species-list")) {
+        return ok(fixtures.speciesListPageOne);
+      }
+      return undefined;
+    });
+    await service.connectPerenual(SENTINEL_CREDENTIAL);
+
+    const settings = await settingsRepository.get();
+    expect(settings.enrichmentApiKey).toBe(SENTINEL_CREDENTIAL);
+    expect(settings.enrichmentEnabled).toBe(true);
+    expect(settings.enrichmentStatus).toBe("connected");
+    expect(settings.enrichmentStatusAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    // The validate request is the only provider I/O.
+    expect(calls).toHaveLength(1);
+    expect(new URL(calls[0]!).searchParams.get("page")).toBe("1");
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      operation: "connect",
+      outcome: "success",
+      nextAction: "none",
+    });
+    expectSafeEvents(events);
+  });
+
+  it("rejects an empty credential without a request and emits exactly one failure event", async () => {
+    const { service, events, calls } = harness(() => ok(fixtures.speciesListPageOne));
+    await expect(service.connectPerenual("")).rejects.toMatchObject({
+      code: "unconfigured",
+    });
+    expect(calls).toHaveLength(0); // no request without a credential (FR-004)
+    const settings = await settingsRepository.get();
+    expect(settings.enrichmentApiKey).toBeUndefined();
+    expect(settings.enrichmentEnabled).toBe(false);
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      operation: "connect",
+      outcome: "failure",
+      code: "unconfigured",
+      nextAction: "checkCredential",
+    });
+    expectSafeEvents(events);
+  });
+
+  it("a failed first validation stores no credential and reports a safe error", async () => {
+    const { service, events } = harness(() =>
+      ok({ message: "Missing API Key." }, 401),
+    );
+    let caught: unknown = null;
+    try {
+      await service.connectPerenual(SENTINEL_CREDENTIAL);
+    } catch (error: unknown) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(PerenualError);
+    expect(caught).toMatchObject({
+      code: "invalidCredential",
+      status: 401,
+      operation: "validateCredential",
+    });
+
+    const settings = await settingsRepository.get();
+    expect(settings.enrichmentApiKey).toBeUndefined();
+    expect(settings.enrichmentEnabled).toBe(false);
+    // Visible specific failure comes from the sanitized safe message (FR-012).
+    expect((caught as Error).message).toContain("Perenual rejected this credential");
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      operation: "connect",
+      outcome: "failure",
+      code: "invalidCredential",
+      httpStatus: 401,
+      nextAction: "checkCredential",
+    });
+    expectSafeEvents(events);
+  });
+
+  it("a failed replacement validation leaves the previous configuration untouched", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    const { service, events, calls } = harness(() =>
+      ok({ message: "Missing API Key." }, 403),
+    );
+    await expect(
+      service.connectPerenual(REPLACEMENT_CREDENTIAL),
+    ).rejects.toMatchObject({ code: "forbidden" });
+
+    const settings = await settingsRepository.get();
+    expect(settings.enrichmentApiKey).toBe(SENTINEL_CREDENTIAL);
+    expect(settings.enrichmentEnabled).toBe(true);
+    expect(settings.enrichmentStatus).toBe("connected");
+    expect(settings.enrichmentStatusAt).toBe("2026-12-10T08:00:00.000Z");
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      operation: "connect",
+      outcome: "failure",
+      code: "forbidden",
+      httpStatus: 403,
+    });
+    expectSafeEvents(events);
+    expect(calls).toHaveLength(1); // exactly one validated-attempt request
+  });
+
+  it("disable turns enrichment off, keeps the credential and every cache row, one event", async () => {
+    await seedConnectedConfiguration();
+    const cached = await cachedPerenualRow();
+    const { service, events, calls } = harness(() => undefined);
+    await service.disablePerenual();
+
+    const settings = await settingsRepository.get();
+    expect(settings.enrichmentEnabled).toBe(false);
+    expect(settings.enrichmentApiKey).toBe(SENTINEL_CREDENTIAL);
+    expect(settings.enrichmentStatus).toBe("connected");
+
+    expect(
+      await careInfoRepository.bySpeciesAndSource(MONSTERA_ID, "perenual"),
+    ).toEqual(cached);
+    expect(calls).toHaveLength(0); // disable performs no provider I/O
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      operation: "disable",
+      outcome: "success",
+      nextAction: "none",
+    });
+    expectSafeEvents(events);
+  });
+
+  it("removing the credential clears key, enabled and status, keeps caches, one event", async () => {
+    await seedConnectedConfiguration();
+    await cachedPerenualRow();
+    const { service, events } = harness(() => {
+      throw new Error("removal must perform no provider I/O");
+    });
+    await service.removePerenualCredential();
+
+    const settings = await settingsRepository.get();
+    expect(settings.enrichmentApiKey).toBeUndefined();
+    expect(settings.enrichmentEnabled).toBe(false);
+    expect(settings.enrichmentStatus).toBeUndefined();
+    expect(settings.enrichmentStatusAt).toBeUndefined();
+    // Cached provider content survives removal (FR-019).
+    expect(
+      await careInfoRepository.bySpeciesAndSource(MONSTERA_ID, "perenual"),
+    ).toBeDefined();
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      operation: "removeCredential",
+      outcome: "success",
+      nextAction: "none",
+    });
+    expectSafeEvents(events);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* 003 US1 — persisted botanical match resolution                       */
+/* ------------------------------------------------------------------ */
+
+describe("003 US1 match resolution (exact, ambiguous, no-match, retry, selection)", () => {
+  it("auto-matches exactly one distinct exact botanical candidate and persists it", async () => {
+    await seedConnectedConfiguration();
+    const { service, events, calls } = exactProvider();
+    const match = await service.resolvePerenualMatch(MONSTERA_ID);
+
+    expect(match).toMatchObject({
+      state: "matched",
+      selectedId: EXTERNAL_ID,
+      matchedBy: "botanical",
+      candidates: [],
+    });
+    expect(match.checkedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    const stored = (await speciesRepository.get(MONSTERA_ID))?.perenual;
+    expect(stored).toEqual(match);
+
+    // One search request; the query is the botanical name only.
+    expect(searchRouteCalls(calls)).toHaveLength(1);
+    const query = new URL(calls[0]!).searchParams;
+    expect(query.get("q")).toBe(MONSTERA_BOTANICAL);
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      operation: "match",
+      outcome: "success",
+      localSpeciesId: MONSTERA_ID,
+      externalSpeciesId: EXTERNAL_ID,
+      nextAction: "none",
+    });
+    expectSafeEvents(events);
+  });
+
+  it("serves the persisted match on repeated views without a new lookup or event", async () => {
+    await seedConnectedConfiguration();
+    const { service, events, calls } = exactProvider();
+    const first = await service.resolvePerenualMatch(MONSTERA_ID);
+    const second = await service.resolvePerenualMatch(MONSTERA_ID);
+    expect(second).toEqual(first);
+    expect(searchRouteCalls(calls)).toHaveLength(1);
+    expect(events).toHaveLength(1); // resolution ran once
+  });
+
+  it("persists multiple exact candidates as needsSelection and requests no content before selection", async () => {
+    await seedConnectedConfiguration();
+    const { service, events, calls } = harness((url) => {
+      if (routeOf(url).includes("species-list")) {
+        return ok({
+          current_page: 1,
+          last_page: 1,
+          total: 2,
+          data: [
+            rawItem(901, "Window Monstera", [MONSTERA_BOTANICAL]),
+            rawItem(902, "Fruit Monstera", ["Monstera deliciosissima", MONSTERA_BOTANICAL]),
+          ],
+        });
+      }
+      return ok(detailsFor(901)); // must never be reached
+    });
+
+    const match = await service.resolvePerenualMatch(MONSTERA_ID);
+    expect(match.state).toBe("needsSelection");
+    expect(match.candidates.map((candidate) => candidate.id)).toEqual([901, 902]);
+    expect(match.matchedBy).toBeUndefined();
+    const stored = (await speciesRepository.get(MONSTERA_ID))?.perenual;
+    expect(stored?.state).toBe("needsSelection");
+
+    // Candidate state must not auto-retrieve species content.
+    expect(await service.ensurePerenualSnapshot(MONSTERA_ID)).toBeNull();
+    expect(detailRouteCalls(calls)).toHaveLength(0);
+    expect(guideRouteCalls(calls)).toHaveLength(0);
+
+    expect(events.map((event) => event.operation)).toEqual(["match"]);
+    expect(events[0]).toMatchObject({
+      operation: "match",
+      outcome: "needsSelection",
+      nextAction: "selectMatch",
+    });
+    expectSafeEvents(events);
+  });
+
+  it("a single non-exact candidate still requires explicit user selection", async () => {
+    await seedConnectedConfiguration();
+    const { service, events, calls } = harness((url) => {
+      if (routeOf(url).includes("species-list")) {
+        // Same botanical family, but the scientific name is NOT our species.
+        return ok(listPageOf([rawItem(903, "Twin Monstera", ["Monstera adansonii"])]));
+      }
+      return ok(detailsFor(903));
+    });
+    const match = await service.resolvePerenualMatch(MONSTERA_ID);
+    expect(match.state).toBe("needsSelection");
+    expect(match.candidates).toHaveLength(1);
+    expect(detailRouteCalls(calls)).toHaveLength(0);
+    expect(events[0]).toMatchObject({
+      operation: "match",
+      outcome: "needsSelection",
+      nextAction: "selectMatch",
+    });
+  });
+
+  it("persists a no-match result; repeated views do not repeat the lookup", async () => {
+    await seedConnectedConfiguration();
+    const { service, events, calls } = harness((url) => {
+      if (routeOf(url).includes("species-list")) {
+        return ok(fixtures.speciesListEmpty);
+      }
+      return ok(detailsFor(901));
+    });
+    const match = await service.resolvePerenualMatch(MONSTERA_ID);
+    expect(match.state).toBe("none");
+    expect((await speciesRepository.get(MONSTERA_ID))?.perenual?.state).toBe(
+      "none",
+    );
+
+    const again = await service.resolvePerenualMatch(MONSTERA_ID);
+    expect(again.state).toBe("none");
+    expect(searchRouteCalls(calls)).toHaveLength(1); // no repeated lookup
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      operation: "match",
+      outcome: "none",
+      localSpeciesId: MONSTERA_ID,
+    });
+    expectSafeEvents(events);
+  });
+
+  it("explicit match retry reopens a resolved no-match and can resolve it", async () => {
+    await seedConnectedConfiguration();
+    let exact: boolean = false;
+    const { service, events, calls } = harness((url) => {
+      if (routeOf(url).includes("species-list")) {
+        return ok(
+          exact
+            ? listPageOf([rawItem(EXTERNAL_ID, "Window Monstera", [MONSTERA_BOTANICAL])])
+            : fixtures.speciesListEmpty,
+        );
+      }
+      return ok(detailsFor(EXTERNAL_ID));
+    });
+    await service.resolvePerenualMatch(MONSTERA_ID);
+    expect((await speciesRepository.get(MONSTERA_ID))?.perenual?.state).toBe(
+      "none",
+    );
+
+    exact = true;
+    const retried = await service.resolvePerenualMatch(MONSTERA_ID, {
+      retry: true,
+    });
+    expect(retried.state).toBe("matched");
+    expect(retried.selectedId).toBe(EXTERNAL_ID);
+    expect(
+      (await speciesRepository.get(MONSTERA_ID))?.perenual?.matchedBy,
+    ).toBe("botanical");
+    expect(searchRouteCalls(calls)).toHaveLength(2); // the retry ran again
+    expect(events).toHaveLength(2);
+    expect(events[1]).toMatchObject({
+      operation: "match",
+      outcome: "success",
+      externalSpeciesId: EXTERNAL_ID,
+    });
+  });
+
+  it("user selection accepts only a persisted candidate and stores matchedBy user", async () => {
+    await seedConnectedConfiguration();
+    const { service, events, calls } = harness((url) => {
+      if (routeOf(url).includes("species-list")) {
+        return ok({
+          current_page: 1,
+          last_page: 1,
+          total: 2,
+          data: [
+            rawItem(901, "Window Monstera", [MONSTERA_BOTANICAL]),
+            rawItem(902, "Fruit Monstera", [MONSTERA_BOTANICAL]),
+          ],
+        });
+      }
+      return ok(detailsFor(902));
+    });
+    await service.resolvePerenualMatch(MONSTERA_ID);
+    await service.selectPerenualMatch(MONSTERA_ID, 902);
+
+    const stored = (await speciesRepository.get(MONSTERA_ID))?.perenual;
+    expect(stored).toMatchObject({
+      state: "matched",
+      selectedId: 902,
+      matchedBy: "user",
+      candidates: [],
+    });
+
+    // Selection persists with no provider content request of its own.
+    expect(detailRouteCalls(calls)).toHaveLength(0);
+    expect(guideRouteCalls(calls)).toHaveLength(0);
+
+    // Only a listed candidate may be chosen — the match record keeps its state.
+    await expect(service.selectPerenualMatch(MONSTERA_ID, 999)).rejects.toThrow(
+      /candidate/i,
+    );
+    await expect(
+      service.selectPerenualMatch(MONSTERA_ID, 901),
+    ).rejects.toThrow();
+    expect((await speciesRepository.get(MONSTERA_ID))?.perenual).toEqual(stored);
+
+    expect(events.filter((event) => event.operation === "selectMatch")).toHaveLength(1);
+    expect(events.find((event) => event.operation === "selectMatch")).toMatchObject({
+      outcome: "success",
+      localSpeciesId: MONSTERA_ID,
+      externalSpeciesId: 902,
+      nextAction: "none",
+    });
+    expectSafeEvents(events);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* 003 US1 — snapshot retrieval (match-gated, cache-first, one write)   */
+/* ------------------------------------------------------------------ */
+
+describe("003 US1 source-specific snapshot retrieval", () => {
+  it("retrieves, validates, and stores one attributed Perenual snapshot", async () => {
+    await seedConnectedConfiguration();
+    const { service, events, calls } = exactProvider();
+    await service.resolvePerenualMatch(MONSTERA_ID);
+    const row = await service.ensurePerenualSnapshot(MONSTERA_ID);
+
+    expect(row).not.toBeNull();
+    expect(row!.id).toBe(`${MONSTERA_ID}::perenual`);
+    expect(row!.speciesId).toBe(MONSTERA_ID);
+    expect(row!.sourceId).toBe("perenual");
+    expect(row!.sourceName).toBe("Perenual");
+    expect(row!.sourceUrl).toBe("https://www.perenual.com/");
+    expect(row!.externalSpeciesId).toBe(EXTERNAL_ID);
+    expect(row!.fetchedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(row!.payload.speciesDetails).toMatchObject({
+      externalId: EXTERNAL_ID,
+      commonName: "Window Monstera",
+      wateringIntervalDays: 7,
+    });
+    expect(row!.payload.careGuides).toHaveLength(2);
+
+    // The stored row is the returned row (details + all guide pages = one put).
+    expect(
+      await careInfoRepository.bySpeciesAndSource(MONSTERA_ID, "perenual"),
+    ).toEqual(row);
+
+    expect(searchRouteCalls(calls)).toHaveLength(1);
+    expect(detailRouteCalls(calls)).toHaveLength(1);
+    expect(guideRouteCalls(calls)).toHaveLength(2); // declared last_page 2
+
+    expect(events).toHaveLength(2); // match + ensureSnapshot; one each
+    expect(events[1]).toMatchObject({
+      operation: "ensureSnapshot",
+      outcome: "success",
+      localSpeciesId: MONSTERA_ID,
+      externalSpeciesId: EXTERNAL_ID,
+      nextAction: "none",
+    });
+    expectSafeEvents(events);
+  });
+
+  it("a cache hit needs no provider request and emits no new event", async () => {
+    await seedConnectedConfiguration();
+    const { service, events, calls } = exactProvider();
+    await service.resolvePerenualMatch(MONSTERA_ID);
+    const first = await service.ensurePerenualSnapshot(MONSTERA_ID);
+    const countAfterFirst = calls.length;
+    const eventsAfterFirst = events.length;
+
+    const second = await service.ensurePerenualSnapshot(MONSTERA_ID);
+    expect(second).toEqual(first);
+    expect(calls.length).toBe(countAfterFirst);
+    expect(events.length).toBe(eventsAfterFirst); // cache-only reads emit nothing
+
+    // SC-005 shape (quickstart §2.4): 20 consecutive openings of an
+    // unchanged enriched plant cause no further retrieval.
+    for (let opening = 0; opening < 20; opening += 1) {
+      await service.ensurePerenualSnapshot(MONSTERA_ID);
+    }
+    expect(calls.length).toBe(countAfterFirst);
+    expect(events.length).toBe(eventsAfterFirst);
+  });
+
+  it("concurrent ensures share one single-flight retrieval and one event", async () => {
+    await seedConnectedConfiguration();
+    const { service, events, calls } = exactProvider();
+    await service.resolvePerenualMatch(MONSTERA_ID);
+    const [a, b] = await Promise.all([
+      service.ensurePerenualSnapshot(MONSTERA_ID),
+      service.ensurePerenualSnapshot(MONSTERA_ID),
+    ]);
+    expect(b).toEqual(a);
+    expect(detailRouteCalls(calls)).toHaveLength(1); // StrictMode/repeated callers share
+    expect(guideRouteCalls(calls)).toHaveLength(2);
+    expect(events.filter((event) => event.operation === "ensureSnapshot")).toHaveLength(1);
+  });
+
+  it("empty guide data is a valid snapshot with an empty careGuides array", async () => {
+    await seedConnectedConfiguration();
+    const { service, events, calls } = harness((url) => {
+      if (routeOf(url).includes("species-list")) {
+        return ok(listPageOf([rawItem(EXTERNAL_ID, "Window Monstera", [MONSTERA_BOTANICAL])]));
+      }
+      if (routeOf(url).includes("species/details")) {
+        return ok(detailsFor(EXTERNAL_ID));
+      }
+      if (routeOf(url).includes("care-guide-list")) {
+        return ok(fixtures.careGuideEmpty);
+      }
+      return undefined;
+    });
+    await service.resolvePerenualMatch(MONSTERA_ID);
+    const row = await service.ensurePerenualSnapshot(MONSTERA_ID);
+    expect(row!.payload.careGuides).toEqual([]);
+    expect(row!.payload.speciesDetails).toMatchObject({ externalId: EXTERNAL_ID });
+    expect(detailRouteCalls(calls)).toHaveLength(1);
+    expect(events[1]).toMatchObject({
+      operation: "ensureSnapshot",
+      outcome: "success",
+    });
+  });
+
+  it("a retrieval failure writes no snapshot and emits exactly one failure event", async () => {
+    await seedConnectedConfiguration();
+    const { service, events, calls } = harness((url) => {
+      if (routeOf(url).includes("species-list")) {
+        return ok(listPageOf([rawItem(EXTERNAL_ID, "Window Monstera", [MONSTERA_BOTANICAL])]));
+      }
+      if (routeOf(url).includes("species/details")) {
+        return ok({ message: "boom" }, 500);
+      }
+      return ok(guidePageFor(EXTERNAL_ID, 1, 1));
+    });
+    await service.resolvePerenualMatch(MONSTERA_ID);
+    await expect(service.ensurePerenualSnapshot(MONSTERA_ID)).rejects.toMatchObject({
+      code: "service",
+      status: 500,
+    });
+    expect(
+      await careInfoRepository.bySpeciesAndSource(MONSTERA_ID, "perenual"),
+    ).toBeUndefined(); // no write on failure
+    const ensureEvents = events.filter(
+      (event) => event.operation === "ensureSnapshot",
+    );
+    expect(ensureEvents).toHaveLength(1);
+    expect(ensureEvents[0]).toMatchObject({
+      outcome: "failure",
+      code: "service",
+      httpStatus: 500,
+      nextAction: "retryLater",
+      localSpeciesId: MONSTERA_ID,
+      externalSpeciesId: EXTERNAL_ID,
+    });
+    expectSafeEvents(events);
+    expect(calls).toHaveLength(2); // search + failed details; guides never requested
+  });
+
+  it("cache reads stay ungated: a cached row is served while enrichment is offline", async () => {
+    await seedConnectedConfiguration();
+    await seedConfirmedMatch(EXTERNAL_ID);
+    const cached = await cachedPerenualRow();
+    const { fetch, calls } = providerStub(() => ok(fixtures.careGuideEmpty));
+    const events: EnrichmentDiagnosticEvent[] = [];
+    const offlineService = createEnrichmentService({
+      client: createPerenualClient({ fetch }),
+      online: () => false,
+      diagnostics: (event) => events.push(event),
+    });
+    const row = await offlineService.ensurePerenualSnapshot(MONSTERA_ID);
+    expect(row).toEqual(cached);
+    expect(calls).toHaveLength(0); // served from cache, offline
+    expect(events).toHaveLength(0);
+  });
+
+  it("no snapshot is fetched while enrichment is disabled without a cache", async () => {
+    const { service, events, calls } = exactProvider();
+    await expect(service.ensurePerenualSnapshot(MONSTERA_ID)).rejects.toBeInstanceOf(
+      EnrichmentGateError,
+    );
+    expect(calls).toHaveLength(0);
+    expect(events).toHaveLength(0); // gated reads emit no event
+    expect(
+      await careInfoRepository.bySpeciesAndSource(MONSTERA_ID, "perenual"),
+    ).toBeUndefined();
+  });
+
+  it("no content is fetched offline without a cache, and the match stays unresolved", async () => {
+    await seedConnectedConfiguration();
+    const { fetch, calls } = providerStub(() => ok(fixtures.speciesListPageOne));
+    const events: EnrichmentDiagnosticEvent[] = [];
+    const offlineService = createEnrichmentService({
+      client: createPerenualClient({ fetch }),
+      online: () => false,
+      diagnostics: (event) => events.push(event),
+    });
+    await expect(
+      offlineService.ensurePerenualSnapshot(MONSTERA_ID),
+    ).rejects.toMatchObject({ code: "offline" });
+    expect(calls).toHaveLength(0);
+    expect(events).toHaveLength(0);
+    expect((await speciesRepository.get(MONSTERA_ID))?.perenual).toBeUndefined();
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* 003 US1 — schedule immutability + transactional cache invalidation   */
+/* ------------------------------------------------------------------ */
+
+describe("003 US1 schedule immutability and match-change invalidation", () => {
+  it("deeply preserves every existing plant activity through the full US1 flow", async () => {
+    const plant = await addTrackedPlant();
+    const before = JSON.stringify(plant.activities);
+    const { service, calls } = exactProvider();
+    await seedConnectedConfiguration();
+
+    await service.resolvePerenualMatch(MONSTERA_ID);
+    await service.ensurePerenualSnapshot(MONSTERA_ID);
+
+    const after = (await plantsRepository.get(plant.id))?.activities;
+    expect(JSON.stringify(after)).toBe(before);
+    expect(await plantsRepository.list()).toHaveLength(1);
+
+    // No personal plant data ever leaves the device (FR-005).
+    for (const call of calls) {
+      expect(call).not.toContain(PLANT_NICKNAME);
+      expect(call).not.toContain(PLANT_LOCATION);
+    }
+  });
+
+  it("a changed match deletes only the local species' Perenual snapshot", async () => {
+    await seedConnectedConfiguration();
+    // Start ambiguous, confirm the first candidate, cache its snapshot...
+    const { service } = harness((url, callIndex) => {
+      if (routeOf(url).includes("species-list")) {
+        void callIndex;
+        return ok({
+          current_page: 1,
+          last_page: 1,
+          total: 2,
+          data: [
+            rawItem(901, "Window Monstera", [MONSTERA_BOTANICAL]),
+            rawItem(902, "Fruit Monstera", [MONSTERA_BOTANICAL]),
+          ],
+        });
+      }
+      if (routeOf(url).includes("species/details")) {
+        return ok(detailsFor(901));
+      }
+      return ok(guidePageFor(901, 1, 1));
+    });
+    await service.resolvePerenualMatch(MONSTERA_ID);
+    await service.selectPerenualMatch(MONSTERA_ID, 901);
+    await service.ensurePerenualSnapshot(MONSTERA_ID);
+    expect(
+      await careInfoRepository.bySpeciesAndSource(MONSTERA_ID, "perenual"),
+    ).not.toBeUndefined();
+    // ...and keep a bundled row side by side.
+    await careInfoRepository.upsert({
+      id: `${MONSTERA_ID}::bundled`,
+      speciesId: MONSTERA_ID,
+      sourceId: "bundled",
+      sourceName: "brunq bundled catalog",
+      sourceUrl: "app://bundled-catalog",
+      fetchedAt: "2026-12-08T10:00:00.000Z",
+      payload: { tips: ["Bundled tip survives."] },
+    });
+
+    // Retry resolves to different candidates: the old Perenual cache must go.
+    await service.resolvePerenualMatch(MONSTERA_ID, { retry: true });
+    expect(
+      await careInfoRepository.bySpeciesAndSource(MONSTERA_ID, "perenual"),
+    ).toBeUndefined();
+    const bundled = await careInfoRepository.bySpeciesAndSource(
+      MONSTERA_ID,
+      "bundled",
+    );
+    expect(bundled!.payload.tips).toEqual(["Bundled tip survives."]);
+    // Plants are never touched by a match change.
+    expect(await plantsRepository.list()).toHaveLength(0);
+  });
+});
+

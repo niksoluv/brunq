@@ -9,6 +9,7 @@ import { db } from "./db";
 import type {
   CareInfoRow,
   CareLogRow,
+  PerenualMatch,
   PlantRow,
   SettingsRow,
   SpeciesRow,
@@ -98,6 +99,35 @@ export const speciesRepository = {
 /** data-model.md §2 — missing catalogOrigin means a bundled seed row. */
 function isBundledCatalogRow(row: SpeciesRow): boolean {
   return row.catalogOrigin === undefined || row.catalogOrigin === "bundled";
+}
+
+/**
+ * data-model.md §2 — persists a new PerenualMatch and, in the SAME
+ * transaction, deletes only this species' prior Perenual snapshot when the
+ * confirmed identity is gone or changed (matched → any other state, or a
+ * different selected id). Bundled care rows, plants, and schedules are never
+ * touched by a match change (storage-export contract).
+ */
+export async function replaceSpeciesMatch(
+  speciesId: string,
+  match: PerenualMatch,
+): Promise<void> {
+  await db.transaction("rw", db.species, db.careInfo, async () => {
+    const existing = await db.species.get(speciesId);
+    if (existing === undefined) {
+      throw new Error(`Unknown species ${speciesId}`);
+    }
+    const previousSelected =
+      existing.perenual?.state === "matched"
+        ? existing.perenual.selectedId
+        : undefined;
+    await db.species.update(speciesId, { perenual: match });
+    const nextSelected =
+      match.state === "matched" ? match.selectedId : undefined;
+    if (previousSelected !== undefined && previousSelected !== nextSelected) {
+      await db.careInfo.delete(`${speciesId}::perenual`);
+    }
+  });
 }
 
 /** Storage contract rule 1: first-run seeding, idempotent.
@@ -289,16 +319,24 @@ export const settingsRepository = {
   /** Narrow enrichment/preference patches (storage-export contract):
    *  only the patched keys change; every other field — including the saved
    *  credential and connection status — survives. Reminder toggles must use
-   *  this instead of whole-row saves so they cannot erase enrichment state. */
+   *  this instead of whole-row saves so they cannot erase enrichment state.
+   *  An explicit `undefined` patch value CLEARS a field (credential removal),
+   *  so its property is absent after the patch. */
   async update(patch: Partial<Omit<SettingsRow, "id">>): Promise<void> {
     await db.transaction("rw", db.settings, async () => {
       const existing = await db.settings.get(SETTINGS_ID);
       const merged: SettingsRow = {
         ...DEFAULT_SETTINGS,
         ...(existing ?? {}),
-        ...patch,
-        id: SETTINGS_ID,
       };
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === undefined) {
+          delete (merged as unknown as Record<string, unknown>)[key];
+        } else {
+          (merged as unknown as Record<string, unknown>)[key] = value;
+        }
+      }
+      merged.id = SETTINGS_ID;
       await db.settings.put(merged);
     });
   },

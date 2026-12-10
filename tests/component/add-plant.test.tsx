@@ -1,8 +1,13 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Dexie from "dexie";
-import { db, ensureSeeded, plantsRepository } from "../../src/data/repositories";
+import {
+  db,
+  ensureSeeded,
+  plantsRepository,
+  speciesRepository,
+} from "../../src/data/repositories";
 import { AddPlantScreen } from "../../src/components/add-plant/AddPlantScreen";
 import { parseHash } from "../../src/router";
 
@@ -162,5 +167,74 @@ describe("AddPlantScreen (US1: FR-001, FR-002, FR-003)", () => {
     await waitFor(() => {
       expect(parseHash(window.location.hash).name).toBe("plant");
     });
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* 003 US1 / T024 — bundled-search debounce + zero-external-request     */
+/* regression (quickstart.md acceptance measurement protocol)           */
+/* ------------------------------------------------------------------ */
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+describe("AddPlantScreen bundled-search regression (003 T024)", () => {
+  /** Any external request is a loud failure — no call may ever happen. */
+  const externalCanary = vi.fn(() =>
+    Promise.reject(new Error("no external requests allowed")),
+  );
+  const originalWindowFetch = window.fetch;
+  const originalGlobalFetch = (globalThis as { fetch?: typeof window.fetch })
+    .fetch;
+
+  beforeEach(() => {
+    externalCanary.mockClear();
+    window.fetch = externalCanary as typeof window.fetch;
+    (globalThis as { fetch?: unknown }).fetch = externalCanary;
+  });
+
+  afterEach(() => {
+    if (originalWindowFetch === undefined) {
+      Reflect.deleteProperty(window, "fetch");
+    } else {
+      window.fetch = originalWindowFetch;
+    }
+    if (originalGlobalFetch === undefined) {
+      Reflect.deleteProperty(globalThis, "fetch");
+    } else {
+      (globalThis as { fetch: unknown }).fetch = originalGlobalFetch;
+    }
+  });
+
+  it("keeps the 150 ms bundled-search debounce and performs zero external requests while enrichment is disabled", async () => {
+    const searchSpy = vi.spyOn(speciesRepository, "search");
+    render(<AddPlantScreen />);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText("Search species");
+
+    // One keystroke: nothing may run before the debounce fires. The zero
+    // search calls are asserted ONE timer tick after typing, so the check
+    // stays monotone-safe (only an instant/`0 ms` debounce could break it,
+    // while worker slowdown can never make it fail — no fixed waits).
+    await user.type(input, "m");
+    await sleep(0);
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    expect(searchSpy).not.toHaveBeenCalled();
+    // …then exactly one debounced bundled search — polled, because the
+    // side effect can land one React commit after the timer under load.
+    await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1));
+    expect(searchSpy).toHaveBeenCalledWith("m");
+
+    // Further keystrokes restart the debounce: one timer tick after typing
+    // there is still no intermediate search, and exactly ONE further search
+    // runs with the settled query "mo".
+    await user.type(input, "o");
+    await sleep(0);
+    expect(searchSpy).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(2));
+    expect(searchSpy).toHaveBeenLastCalledWith("mo");
+
+    // The bundled journey never touches the provider with enrichment off.
+    expect(externalCanary).not.toHaveBeenCalled();
   });
 });

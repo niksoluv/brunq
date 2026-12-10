@@ -139,7 +139,7 @@ describe("Combobox atom (library-standard, clarification Q2)", () => {
       expect(onPick).toHaveBeenCalledWith(MIXED_ORIGIN_OPTIONS[0]);
     });
 
-    it("keyboard-selects a metadata option and carries its identity (FR-012)", async () => {
+    it("keyboard-selects a metadata option and carries its identity (FR-013/FR-014)", async () => {
       const onPick = vi.fn();
       render(
         <Combobox

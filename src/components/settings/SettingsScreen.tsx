@@ -6,6 +6,12 @@ import {
   PermissionRequester,
 } from "../../services/reminders";
 import {
+  defaultEnrichmentService,
+  EnrichmentGateError,
+  type EnrichmentService,
+} from "../../services/enrichment";
+import { PerenualError } from "../../services/perenual";
+import {
   downloadBackup,
   exportCollection,
   importBackup,
@@ -19,6 +25,7 @@ import {
   Checkbox,
   ConfirmDialog,
   Stack,
+  TextField,
   Typography,
 } from "../../design";
 
@@ -29,21 +36,41 @@ type ImportStage =
   | { step: "confirm2"; document: BackupDocument; count: number; name: string };
 
 /**
+ * Visible safe connect/validate/disable/remove outcome for the credential
+ * controls (data-model.md §1; never renders or stores the raw provider text).
+ */
+function safeEnrichmentMessage(error: unknown): string {
+  if (error instanceof PerenualError || error instanceof EnrichmentGateError) {
+    return error.message;
+  }
+  return "Something went wrong connecting to Perenual. Try again.";
+}
+
+/**
  * Settings (US2): explicit opt-in reminders toggle (FR-016). Denial is
  * visible and non-blocking — scheduling never depends on reminders.
+ * US1 (003): masked personal Perenual credential with validate-before-save,
+ * disable, and independent removal (FR-001..003, FR-019) through the narrow
+ * settings patches so enrichment fields can never be erased by the reminder
+ * toggle.
  */
 export function SettingsScreen(props: {
   permissionRequest?: PermissionRequester;
+  enrichment?: EnrichmentService;
 }): React.ReactElement {
   const settings = useLiveQuery(
     async () => settingsRepository.observe(),
     [],
     undefined,
   );
+  const perenual = props.enrichment ?? defaultEnrichmentService();
   const [notice, setNotice] = useState<string | null>(null);
   const [importStage, setImportStage] = useState<ImportStage>({ step: "idle" });
   const [backupNote, setBackupNote] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [credential, setCredential] = useState("");
+  const [validating, setValidating] = useState(false);
+  const [enrichError, setEnrichError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const busy = useRef(false);
 
@@ -71,18 +98,13 @@ export function SettingsScreen(props: {
     setNotice(null);
     try {
       if (!checked) {
-        await settingsRepository.save({
-          id: "settings",
-          notificationsEnabled: false,
-        });
+        // Narrow patch: a reminder change can never drop enrichment fields.
+        await settingsRepository.update({ notificationsEnabled: false });
         return;
       }
       const granted = await (props.permissionRequest ?? requestNotificationPermission)();
       if (granted) {
-        await settingsRepository.save({
-          id: "settings",
-          notificationsEnabled: true,
-        });
+        await settingsRepository.update({ notificationsEnabled: true });
       } else {
         console.warn("Reminder permission unavailable — staying disabled.");
         setNotice(
@@ -92,6 +114,48 @@ export function SettingsScreen(props: {
       }
     } finally {
       busy.current = false;
+    }
+  };
+
+  const hasCredential = settings?.enrichmentApiKey !== undefined;
+  const enrichmentOn = settings?.enrichmentEnabled === true;
+
+  // Validate BEFORE any replacement: a failed first connect and a failed
+  // replacement both leave the prior credential/enabled state untouched,
+  // because the service only writes after a successful validation.
+  const onConnect = async (): Promise<void> => {
+    if (validating) return;
+    setEnrichError(null);
+    setValidating(true);
+    try {
+      await perenual.connectPerenual(credential);
+      // The entered value is never echoed back after saving.
+      setCredential("");
+    } catch (error: unknown) {
+      setEnrichError(safeEnrichmentMessage(error));
+    } finally {
+      setValidating(false);
+    }
+  };
+
+  const onDisable = async (): Promise<void> => {
+    if (validating) return;
+    setEnrichError(null);
+    try {
+      await perenual.disablePerenual();
+    } catch (error: unknown) {
+      setEnrichError(safeEnrichmentMessage(error));
+    }
+  };
+
+  const onRemoveCredential = async (): Promise<void> => {
+    if (validating) return;
+    setEnrichError(null);
+    try {
+      await perenual.removePerenualCredential();
+      setCredential("");
+    } catch (error: unknown) {
+      setEnrichError(safeEnrichmentMessage(error));
     }
   };
 
@@ -118,6 +182,76 @@ export function SettingsScreen(props: {
           </Typography>
         </Card>
       )}
+
+      <div style={{ marginTop: 16 }}>
+        <Typography variant="groupHeading">Perenual enrichment</Typography>
+      </div>
+      <Card>
+        {validating ? (
+          <Typography>Validating credential…</Typography>
+        ) : enrichmentOn ? (
+          <Typography>Perenual connected — enrichment is on.</Typography>
+        ) : hasCredential ? (
+          <Typography>
+            Enrichment is off — your credential and cached content stay on
+            this device.
+          </Typography>
+        ) : (
+          <Typography variant="muted">
+            Enter your personal Perenual API key to enable plant enrichment.
+            It is stored only on this device.
+          </Typography>
+        )}
+        {enrichError !== null ? <Banner kind="error">{enrichError}</Banner> : null}
+        <Stack gap={1}>
+          {/* Masked entry (FR-002): password field, and a saved key is
+              never read back into it — the value only ever holds new input. */}
+          <TextField
+            id="perenual-credential"
+            label="Perenual API key"
+            type="password"
+            value={credential}
+            onChange={setCredential}
+            placeholder="Paste your personal key"
+          />
+          <Stack gap={1} wrap>
+            <Button
+              variant="primary"
+              disabled={validating}
+              onClick={() => {
+                void onConnect();
+              }}
+            >
+              Connect Perenual
+            </Button>
+            {enrichmentOn ? (
+              <Button
+                disabled={validating}
+                onClick={() => {
+                  void onDisable();
+                }}
+              >
+                Turn off enrichment
+              </Button>
+            ) : null}
+            {hasCredential ? (
+              <Button
+                disabled={validating}
+                onClick={() => {
+                  void onRemoveCredential();
+                }}
+              >
+                Remove credential
+              </Button>
+            ) : null}
+          </Stack>
+        </Stack>
+        <Typography variant="muted">
+          Cached Perenual content stays readable while enrichment is off or
+          the credential is removed. Only species names and identifiers are
+          ever sent to Perenual.
+        </Typography>
+      </Card>
 
       <div style={{ marginTop: 16 }}>
         <Typography variant="groupHeading">

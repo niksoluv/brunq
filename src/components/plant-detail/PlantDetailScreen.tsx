@@ -8,13 +8,17 @@ import { EditDeleteSection } from "./EditDeleteSection";
 import { EmptyState, Typography } from "../../design";
 import { navigate } from "../../router";
 import { plantTitle } from "../shared/labels";
+import type { EnrichmentService } from "../../services/enrichment";
 
 /**
  * Plant detail (US1+US3+US4): header, plan, care info/tips, plan
- * adjustments, immutable history, edit + confirmed delete.
+ * adjustments, immutable history, edit + confirmed delete. The optional
+ * enrichment seam is forwarded to the InfoSection (tests inject a
+ * fixture-backed service; production uses the default singleton).
  */
 export function PlantDetailScreen(props: {
   plantId: string;
+  enrichment?: EnrichmentService;
 }): React.ReactElement {
   const plant = useLiveQuery(
     async () => {
@@ -54,7 +58,7 @@ export function PlantDetailScreen(props: {
       ) : null}
       <EditDeleteSection plant={plant} species={species} />
       <PlanSection plant={plant} species={species} />
-      <InfoSection plant={plant} species={species} />
+      <InfoSection plant={plant} species={species} enrichment={props.enrichment} />
       <AdjustPlanControl plant={plant} />
       <HistorySection plantId={plant.id} />
     </>

@@ -87,7 +87,7 @@ describe("plants + careLog repositories", () => {
     expect(await careLogRepository.byPlant("p1")).toEqual([]);
   });
 
-  it("careLog is insert-only: the repository exposes no update/delete", async () => {
+  it("careLog corrections replace or remove exactly one entry (004 follow-up)", async () => {
     await plantsRepository.add(plantFixture);
     await careLogRepository.add({
       id: "log1",
@@ -96,13 +96,39 @@ describe("plants + careLog repositories", () => {
       completedAt: "2026-12-05",
       note: "soil was dry",
     });
-    // Immutability of history (data-model.md → CareLogEntry.immutability):
-    const repo = careLogRepository as Record<string, unknown>;
-    expect(repo.update).toBeUndefined();
-    expect(repo.delete).toBeUndefined();
-    const entries = await careLogRepository.byPlant("p1");
-    expect(entries.length).toBe(1);
-    expect(entries[0]!.note).toBe("soil was dry");
+    await careLogRepository.add({
+      id: "log2",
+      plantId: "p1",
+      type: "fertilizing",
+      completedAt: "2026-12-06",
+    });
+
+    // Explicit correction: replace one row, keeping the row shape.
+    await careLogRepository.update({
+      id: "log1",
+      plantId: "p1",
+      type: "watering",
+      completedAt: "2026-12-07",
+    });
+    let entries = await careLogRepository.byPlant("p1");
+    expect(entries.map((entry) => entry.id)).toEqual(["log1", "log2"]);
+    expect(entries.find((entry) => entry.id === "log1")).toEqual({
+      id: "log1",
+      plantId: "p1",
+      type: "watering",
+      completedAt: "2026-12-07",
+    });
+    expect(entries.find((entry) => entry.id === "log2")).toEqual({
+      id: "log2",
+      plantId: "p1",
+      type: "fertilizing",
+      completedAt: "2026-12-06",
+    });
+
+    // Explicit removal: exactly one row disappears.
+    await careLogRepository.delete("log1");
+    entries = await careLogRepository.byPlant("p1");
+    expect(entries.map((entry) => entry.id)).toEqual(["log2"]);
   });
 
   it("orders history newest-first by completedAt", async () => {

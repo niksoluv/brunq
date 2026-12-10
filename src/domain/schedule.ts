@@ -156,6 +156,15 @@ export function todayISO(): ISODate {
   return format(new Date(), "yyyy-MM-dd");
 }
 
+/** True only for a real calendar date in the canonical YYYY-MM-DD form.
+ *  Used by entry editing (interval/next-due/last-completed/history dates) so
+ *  impossible dates ("2026-02-30") are rejected rather than silently rolled. */
+export function isValidISODate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = parseISO(value);
+  return !Number.isNaN(parsed.getTime()) && format(parsed, "yyyy-MM-dd") === value;
+}
+
 function newActivityState(
   type: ActivityType,
   intervalDays: number,

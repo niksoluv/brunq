@@ -48,21 +48,23 @@ export function EditDeleteSection(props: {
   };
 
   return (
-    <>
-      <Stack gap={1}>
-        <Button
-          onClick={() => {
-            setName(props.plant.displayName ?? "");
-            setLocation(props.plant.location ?? "");
-            setEditing(true);
-          }}
-        >
-          Edit
-        </Button>
-        <Button variant="danger" onClick={() => setDeleting(true)}>
-          Delete plant
-        </Button>
-      </Stack>
+    <section aria-label="Manage plant">
+      <Card>
+        <Stack gap={1} wrap>
+          <Button
+            onClick={() => {
+              setName(props.plant.displayName ?? "");
+              setLocation(props.plant.location ?? "");
+              setEditing(true);
+            }}
+          >
+            Edit
+          </Button>
+          <Button variant="danger" onClick={() => setDeleting(true)}>
+            Delete plant
+          </Button>
+        </Stack>
+      </Card>
 
       {editing ? (
         <Card>
@@ -108,6 +110,6 @@ export function EditDeleteSection(props: {
         onConfirm={confirmDelete}
         onCancel={() => setDeleting(false)}
       />
-    </>
+    </section>
   );
 }

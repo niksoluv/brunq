@@ -1680,6 +1680,47 @@ describe("003 US3 preview and starting-plan proposal (T031/T035)", () => {
     });
   });
 
+  it("derives the proposal from the care-guide cadence when the benchmark is absent", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    const { service } = harness((url) => {
+      if (routeOf(url).includes("species/details")) {
+        const details = detailsFor(EXTERNAL_ID);
+        delete details.watering_general_benchmark;
+        return ok(details);
+      }
+      if (routeOf(url).includes("care-guide-list")) {
+        return ok({
+          current_page: 1,
+          last_page: 1,
+          total: 1,
+          data: [
+            {
+              species_id: EXTERNAL_ID,
+              section: [
+                {
+                  id: 1969,
+                  type: "watering",
+                  description:
+                    "Water about once a week, allowing the soil to dry out a bit between waterings.",
+                },
+              ],
+            },
+          ],
+        });
+      }
+      return undefined;
+    });
+    const draft = await service.previewExternalSpecies(EXTERNAL_ID);
+    // No structured benchmark → the guide's unambiguous cadence is proposed.
+    expect(draft.details.wateringIntervalDays).toBeUndefined();
+    expect(draft.proposal).toEqual({
+      externalId: EXTERNAL_ID,
+      wateringIntervalDays: 7,
+      origin: "perenual",
+      activities: ["watering"],
+    });
+  });
+
   it("a preview failure emits one sanitized event and leaves the connection state untouched", async () => {
     await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
     const { service, events } = harness((url) => {

@@ -387,12 +387,130 @@ export function findExternalDuplicate(
 }
 
 /* ------------------------------------------------------------------ */
+/* care-guide cadence fallback (proposal only)                         */
+/* ------------------------------------------------------------------ */
+
+const NUMBER_WORDS: Record<string, number> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+};
+
+const UNIT_DAYS: Record<string, number> = { day: 1, week: 7, month: 30 };
+
+function integerValue(token: string): number | undefined {
+  if (/^\d+$/.test(token)) {
+    const value = Number(token);
+    return value >= 1 ? value : undefined;
+  }
+  return NUMBER_WORDS[token.toLowerCase()];
+}
+
+/**
+ * Watering interval (days) from a care-guide cadence phrase. This is ONLY a
+ * proposal fallback for when the structured benchmark is absent — the
+ * provider's prose is never treated as an exact benchmark. The first
+ * unambiguous cadence in the text wins ("about once a week" → 7); ranges
+ * ("every 2–3 weeks") and unknown phrasings yield undefined.
+ */
+export function wateringIntervalFromText(text: string): number | undefined {
+  const normalized = text.toLowerCase().replace(/\s+/g, " ");
+  const candidates: { index: number; days: number }[] = [];
+  const record = (
+    match: RegExpExecArray | null,
+    days: number | undefined,
+  ): void => {
+    if (match === null || days === undefined) return;
+    const rounded = Math.round(days);
+    if (rounded >= 1 && rounded <= 120) {
+      candidates.push({ index: match.index, days: rounded });
+    }
+  };
+
+  const word = "(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten)";
+  const unit = "(day|week|month)";
+  const per = "(?:a|an|per|each)";
+
+  let match: RegExpExecArray | null;
+  // "every 10 days", "every two weeks", "every month"
+  const repeated = new RegExp(`\\bevery\\s+(${word})\\s+${unit}s?\\b`, "g");
+  while ((match = repeated.exec(normalized)) !== null) {
+    const count = integerValue(match[1]!);
+    record(match, count === undefined ? undefined : count * UNIT_DAYS[match[2]!]!);
+  }
+  // "every other week" → half the cadence of a plain week
+  const everyOther = new RegExp(`\\bevery\\s+other\\s+${unit}\\b`, "g");
+  while ((match = everyOther.exec(normalized)) !== null) {
+    record(match, 2 * UNIT_DAYS[match[1]!]!);
+  }
+  // "once a week", "one time per month"
+  const once = new RegExp(
+    `\\b(?:once|one\\s+time|1\\s+time)\\s+${per}\\s+${unit}\\b`,
+    "g",
+  );
+  while ((match = once.exec(normalized)) !== null) {
+    record(match, UNIT_DAYS[match[1]!]!);
+  }
+  // "twice a week", "twice per month"
+  const twice = new RegExp(`\\btwice\\s+${per}\\s+${unit}\\b`, "g");
+  while ((match = twice.exec(normalized)) !== null) {
+    record(match, UNIT_DAYS[match[1]!]! / 2);
+  }
+  // "three times a week", "2 times per month"
+  const times = new RegExp(`\\b(${word})\\s+times?\\s+${per}\\s+${unit}\\b`, "g");
+  while ((match = times.exec(normalized)) !== null) {
+    const count = integerValue(match[1]!);
+    record(
+      match,
+      count === undefined ? undefined : UNIT_DAYS[match[2]!]! / count,
+    );
+  }
+  // Adjectival cadences
+  const adjectival: Record<string, number> = {
+    daily: 1,
+    weekly: 7,
+    biweekly: 14,
+    monthly: 30,
+  };
+  const byName = new RegExp(`\\b(${Object.keys(adjectival).join("|")})\\b`, "g");
+  while ((match = byName.exec(normalized)) !== null) {
+    record(match, adjectival[match[1]!]);
+  }
+
+  if (candidates.length === 0) return undefined;
+  return candidates.reduce((first, entry) =>
+    entry.index < first.index ? entry : first,
+  ).days;
+}
+
+/** Interval implied by the care guide's watering prose, when unambiguous. */
+export function careGuideWateringIntervalDays(
+  guides: readonly CareGuideSection[],
+): number | undefined {
+  const wateringText = guides
+    .filter((section) => section.type.trim().toLowerCase() === "watering")
+    .map((section) => section.description)
+    .join(" ");
+  if (wateringText.trim().length === 0) return undefined;
+  return wateringIntervalFromText(wateringText);
+}
+
+/* ------------------------------------------------------------------ */
 /* starting-plan proposal (data-model.md §4)                            */
 /* ------------------------------------------------------------------ */
 
 /**
  * Starting Care Plan Proposal (data-model.md §4): the exact validated
- * provider interval when present (labeled "perenual"), otherwise the clearly
+ * provider interval when present (labeled "perenual"), otherwise an
+ * unambiguous cadence read from the care guide's watering section (also
+ * labeled "perenual" — still provider guidance), otherwise the clearly
  * labeled generic 14-day watering plan ("generic"). WATERING ONLY — no other
  * recurring activity is ever proposed by default; missing activities may be
  * added manually later. Confirmed before saving, never auto-applied.
@@ -407,13 +525,30 @@ export interface StartingPlanProposal {
 
 export function proposalForDetails(
   details: PerenualSpeciesDetails,
+  guides: readonly CareGuideSection[] = [],
 ): StartingPlanProposal {
   const exact = details.wateringIntervalDays;
+  if (exact !== undefined) {
+    return {
+      externalId: details.externalId,
+      wateringIntervalDays: exact,
+      origin: "perenual",
+      activities: ["watering"] as const,
+    };
+  }
+  const fromGuide = careGuideWateringIntervalDays(guides);
+  if (fromGuide !== undefined) {
+    return {
+      externalId: details.externalId,
+      wateringIntervalDays: fromGuide,
+      origin: "perenual",
+      activities: ["watering"] as const,
+    };
+  }
   return {
     externalId: details.externalId,
-    ...(exact !== undefined
-      ? { wateringIntervalDays: exact, origin: "perenual" as const }
-      : { wateringIntervalDays: 14, origin: "generic" as const }),
+    wateringIntervalDays: 14,
+    origin: "generic",
     activities: ["watering"] as const,
   };
 }

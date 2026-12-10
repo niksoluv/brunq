@@ -15,6 +15,11 @@ constitution, spec, plan and task list — lives in
   (watering, fertilizing, repotting, humidity) instantly.
 - **Overview** of everything due today, overdue, and upcoming — one action
   to complete a task; history is kept per plant.
+- **A plant's own page** opens with a leading card pairing its identity with
+  the care schedule: each activity is a row whose next-due date is color-coded
+  by type (overdue/due-today emphasis keeps a text pill), and a circular icon
+  button beside each row completes that activity in one tap — the same record
+  and history entry the Overview flow writes.
 - **Care information & tips** for each species with visible source
   attribution and fetched dates, cached for offline use.
 - **Adjust per plant** — water less/more than the species default; only

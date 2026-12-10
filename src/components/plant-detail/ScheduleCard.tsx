@@ -1,0 +1,306 @@
+import { useState } from "react";
+import {
+  completeCareActivity,
+  plantsRepository,
+  type ActivityType,
+  type PlantActivityRow,
+  type PlantRow,
+  type SpeciesRow,
+} from "../../data/repositories";
+import { dueState, isValidISODate, todayISO } from "../../domain/schedule";
+import {
+  ACTIVITY_LABEL,
+  DUE_STATE_LABEL,
+  GENERIC_SPECIES_LABEL,
+  plantTitle,
+} from "../shared/labels";
+import {
+  ACTIVITY_DATE_COLOR,
+  ActivityAction,
+  Banner,
+  Button,
+  Card,
+  Stack,
+  StatusPill,
+  TextField,
+  Typography,
+} from "../../design";
+
+/** Follow-up (user request): only the routine watering/fertilizing entries
+ *  are correctable inline; repotting/humidity stay read-only on this card. */
+const EDITABLE_TYPES: ReadonlySet<ActivityType> = new Set<ActivityType>([
+  "watering",
+  "fertilizing",
+]);
+
+export type SaveActivities = (
+  plantId: string,
+  activities: PlantActivityRow[],
+) => Promise<void>;
+
+/**
+ * The leading plant card (004, contracts/plant-detail-ui.md §2): identity
+ * header (display name, botanical secondary text, location), one schedule row
+ * per tracked activity, and a right-edge rail of circular one-tap completion
+ * actions. Replaces the read-only plan view (research.md R1).
+ *
+ * Completion reuses the repository's `completeCareActivity` transaction — the
+ * same one-action contract the Overview screen uses — so the plan and history
+ * can never drift apart; failures surface as a specific visible message while
+ * the transaction's atomicity keeps the pre-tap schedule.
+ *
+ * Watering/fertilizing entries can also be corrected inline (interval, next
+ * due date, last completed date) through the repository contract; validation
+ * keeps impossible values out and a failed save keeps the form editable.
+ */
+export function ScheduleCard(props: {
+  plant: PlantRow;
+  species?: SpeciesRow | null;
+  /** Injectable completion seam (defaults to the real one-action contract;
+   *  tests use it to force in-flight and failure states deterministically). */
+  complete?: typeof completeCareActivity;
+  /** Injectable activity-save seam (defaults to the plant repository). */
+  save?: SaveActivities;
+}): React.ReactElement {
+  const complete = props.complete ?? completeCareActivity;
+  const saveActivities: SaveActivities =
+    props.save ??
+    ((plantId, activities) => plantsRepository.update(plantId, { activities }));
+  const today = todayISO();
+  const species = props.species ?? null;
+  const title = plantTitle(props.plant, species);
+  const generic = props.plant.speciesId === null || species === null;
+  const [busyTypes, setBusyTypes] = useState<readonly ActivityType[]>([]);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  const runCompletion = (type: ActivityType): void => {
+    // A second tap on the same action is a no-op while in flight; other
+    // activities' buttons stay enabled.
+    if (busyTypes.includes(type)) return;
+    setBusyTypes((current) => [...current, type]);
+    setFailure(null);
+    void complete({ plant: props.plant, type, completedAt: todayISO() })
+      .then(() => setFailure(null))
+      .catch(() =>
+        setFailure(
+          `Could not record the ${ACTIVITY_LABEL[type]} completion. ` +
+            "Your schedule is unchanged — please try again.",
+        ),
+      )
+      .finally(() =>
+        setBusyTypes((current) =>
+          current.filter((candidate) => candidate !== type),
+        ),
+      );
+  };
+
+  const saveOne = (updated: PlantActivityRow): Promise<void> =>
+    saveActivities(
+      props.plant.id,
+      props.plant.activities.map((candidate) =>
+        candidate.type === updated.type ? updated : candidate,
+      ),
+    );
+
+  return (
+    <section aria-label="Care plan">
+      <Card>
+        <Stack direction="column" gap={1.5}>
+          <header>
+            <Typography variant="screenTitle">{title}</Typography>
+            {species !== null ? (
+              <Typography variant="muted">{species.botanicalName}</Typography>
+            ) : null}
+            {props.plant.location !== undefined ? (
+              <Typography variant="muted">
+                Location: {props.plant.location}
+              </Typography>
+            ) : null}
+            {generic ? (
+              <Typography variant="muted">
+                {GENERIC_SPECIES_LABEL} — the schedule is a conservative default.
+                {props.plant.speciesId === null
+                  ? ""
+                  : " (This species is missing from the catalog.)"}
+              </Typography>
+            ) : null}
+          </header>
+          {failure !== null ? (
+            <Banner kind="error" role="alert">
+              {failure}
+            </Banner>
+          ) : null}
+          {props.plant.activities.map((activity) => (
+            <ScheduleRow
+              key={activity.type}
+              activity={activity}
+              today={today}
+              title={title}
+              busy={busyTypes.includes(activity.type)}
+              onComplete={() => runCompletion(activity.type)}
+              editable={EDITABLE_TYPES.has(activity.type)}
+              onSave={saveOne}
+            />
+          ))}
+        </Stack>
+      </Card>
+    </section>
+  );
+}
+
+function ScheduleRow(props: {
+  activity: PlantActivityRow;
+  today: string;
+  title: string;
+  busy: boolean;
+  onComplete: () => void;
+  editable: boolean;
+  onSave: (updated: PlantActivityRow) => Promise<void>;
+}): React.ReactElement {
+  const activity = props.activity;
+  const label = ACTIVITY_LABEL[activity.type];
+  const state = dueState(activity, props.today);
+  const [editing, setEditing] = useState(false);
+  const [draftInterval, setDraftInterval] = useState(String(activity.intervalDays));
+  const [draftNextDue, setDraftNextDue] = useState(activity.nextDueAt);
+  const [draftLast, setDraftLast] = useState(activity.lastCompletedAt ?? "");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const intervalValid =
+    /^\d+$/.test(draftInterval) &&
+    Number(draftInterval) >= 1 &&
+    Number(draftInterval) <= 365;
+  const nextDueValid = isValidISODate(draftNextDue);
+  const lastValid = draftLast === "" || isValidISODate(draftLast);
+  const formValid = intervalValid && nextDueValid && lastValid;
+
+  const startEditing = (): void => {
+    setDraftInterval(String(activity.intervalDays));
+    setDraftNextDue(activity.nextDueAt);
+    setDraftLast(activity.lastCompletedAt ?? "");
+    setSaveError(null);
+    setEditing(true);
+  };
+
+  const save = (): void => {
+    if (!formValid || saving) return;
+    const updated: PlantActivityRow = {
+      ...activity,
+      intervalDays: Number(draftInterval),
+      nextDueAt: draftNextDue,
+      lastCompletedAt: draftLast === "" ? null : draftLast,
+    };
+    setSaving(true);
+    setSaveError(null);
+    void props
+      .onSave(updated)
+      .then(() => setEditing(false))
+      .catch(() =>
+        setSaveError(
+          `Could not save the ${label} changes. ` +
+            "Your schedule is unchanged — please try again.",
+        ),
+      )
+      .finally(() => setSaving(false));
+  };
+
+  return (
+    <Stack direction="column" gap={1}>
+      <Stack gap={1.5} wrap justify="space-between">
+        <div style={{ flex: 1, minWidth: 160 }}>
+          <Typography variant="cardTitle">{label}</Typography>
+          <Typography variant="muted">Every {activity.intervalDays} days</Typography>
+          {activity.lastCompletedAt !== null ? (
+            <Typography variant="muted">
+              Last completed: {activity.lastCompletedAt}
+            </Typography>
+          ) : null}
+        </div>
+        {!editing ? (
+          <Stack gap={1} wrap>
+            <StatusPill state={state} label={DUE_STATE_LABEL[state]} />
+            <Typography
+              color={ACTIVITY_DATE_COLOR[activity.type]}
+              dataActivity={activity.type}
+            >
+              {activity.nextDueAt}
+            </Typography>
+            <ActivityAction
+              type={activity.type}
+              label={`Complete ${label} for ${props.title}`}
+              onClick={props.onComplete}
+              busy={props.busy}
+            />
+            {props.editable ? (
+              <Button
+                ariaLabel={`Edit ${label} for ${props.title}`}
+                onClick={startEditing}
+              >
+                Edit
+              </Button>
+            ) : null}
+          </Stack>
+        ) : null}
+      </Stack>
+      {editing ? (
+        <Stack direction="column" gap={1}>
+          <TextField
+            id={`edit-${activity.type}-interval`}
+            label="Interval (days)"
+            type="number"
+            min={1}
+            max={365}
+            value={draftInterval}
+            inputAriaLabel={`${label} entry interval (days)`}
+            onChange={setDraftInterval}
+          />
+          <TextField
+            id={`edit-${activity.type}-next-due`}
+            label="Next due date"
+            value={draftNextDue}
+            placeholder="YYYY-MM-DD"
+            inputAriaLabel={`${label} entry next due date`}
+            onChange={setDraftNextDue}
+          />
+          <TextField
+            id={`edit-${activity.type}-last-completed`}
+            label="Last completed date"
+            value={draftLast}
+            placeholder="YYYY-MM-DD (blank = never)"
+            inputAriaLabel={`${label} entry last completed date`}
+            onChange={setDraftLast}
+          />
+          <Stack gap={1} wrap>
+            <Button
+              variant="primary"
+              ariaLabel={`Save ${label} changes`}
+              disabled={!formValid || saving}
+              onClick={save}
+            >
+              Save
+            </Button>
+            <Button
+              ariaLabel={`Cancel ${label} edit`}
+              disabled={saving}
+              onClick={() => setEditing(false)}
+            >
+              Cancel
+            </Button>
+          </Stack>
+          {!formValid ? (
+            <Typography variant="muted">
+              Enter a whole-number interval from 1 to 365 and real dates as
+              YYYY-MM-DD (last completed may be blank).
+            </Typography>
+          ) : null}
+          {saveError !== null ? (
+            <Banner kind="error" role="alert">
+              {saveError}
+            </Banner>
+          ) : null}
+        </Stack>
+      ) : null}
+    </Stack>
+  );
+}

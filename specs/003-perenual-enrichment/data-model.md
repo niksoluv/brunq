@@ -123,9 +123,11 @@ A transient preview for external-only addition, persisted only when the user con
 | Field | Type | Rules |
 |---|---|---|
 | `externalId` | positive integer | Identifies the previewed external species. |
-| `wateringIntervalDays` | integer 1–120 | Exact validated provider value when available; otherwise `14`. Editable before saving. |
-| `origin` | `"perenual" \| "generic"` | Labels the proposed value as externally supplied or generic. |
+| `wateringIntervalDays` | integer 1–120 | Exact validated provider value when available; otherwise an unambiguous cadence from the care guide's watering section (e.g. “once a week” → 7); otherwise `14`. Editable before saving. |
+| `origin` | `"perenual" \| "generic"` | Labels the proposed value as externally supplied (exact benchmark or guide cadence) or generic. |
 | `activities` | watering only | No fertilizing, repotting, or humidity activity is created by default. Additional activities may be added manually later. |
+
+Guide-cadence derivation is a proposal fallback only: ranges (“every 2–3 weeks”), out-of-range values, and prose without a cadence still fall back to the generic 14-day plan. It never changes `PerenualSpeciesDetails.wateringIntervalDays`, and it never rewrites the schedule of an existing plant — existing intervals change only through the user's explicit adjustment.
 
 On confirmation, use existing `createCarePlan` with the confirmed watering value, no fertilizing/repotting values, and `humidityCare: "none"`. Persist the external species, new plant, and any successfully previewed Perenual snapshot in one transaction. The plant's optional display name/location are local-only and never enter provider requests.
 

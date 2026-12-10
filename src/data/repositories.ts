@@ -258,12 +258,22 @@ export async function completeCareActivity(input: {
 }
 
 /* ------------------------------------------------------------------ */
-/* care log — insert-only (data-model.md → CareLogEntry.immutability)  */
+/* care log — append on completion; explicit user corrections         */
+/* (004 follow-up) may edit or delete an existing entry               */
 /* ------------------------------------------------------------------ */
 
 export const careLogRepository = {
   async add(row: CareLogRow): Promise<void> {
     await db.careLog.add(row);
+  },
+  /** Replace one entry (explicit correction). `put` keeps the row shape;
+   *  omitting `note` clears it, exactly like a whole-row replace. */
+  async update(row: CareLogRow): Promise<void> {
+    await db.careLog.put(row);
+  },
+  /** Remove one entry (explicit correction, behind a confirmation). */
+  async delete(id: string): Promise<void> {
+    await db.careLog.delete(id);
   },
   /** History for one plant, newest first (FR-012). */
   async byPlant(plantId: string): Promise<CareLogRow[]> {

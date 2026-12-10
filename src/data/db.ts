@@ -101,7 +101,8 @@ export interface PlantRow {
   activities: PlantActivityRow[];
 }
 
-/** Completed care — insert-only, never updated (data-model.md). */
+/** Completed care. Appended by completion; editable/deletable only through
+ *  the explicit history corrections added in the 004 follow-up. */
 export interface CareLogRow {
   id: string;
   plantId: string;

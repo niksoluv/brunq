@@ -90,6 +90,72 @@ describe("InfoSection (US3: FR-008..FR-010)", () => {
     render(<InfoSection plant={plant} species={null} />);
     expect(await screen.findByText(/No tips yet/i)).toBeInTheDocument();
   });
+
+  it("shows the plant's adjusted interval instead of a stale generated baseline sentence", async () => {
+    const species = await monsteraRow();
+    const plant: PlantRow = {
+      id: "adjusted-plant",
+      speciesId: "monstera-deliciosa",
+      addedAt: "2026-12-01",
+      activities: [
+        {
+          type: "watering",
+          intervalDays: 7,
+          lastCompletedAt: null,
+          nextDueAt: "2026-12-08",
+        },
+      ],
+    };
+    const row: CareInfoRow = {
+      id: "monstera-deliciosa::bundled",
+      speciesId: "monstera-deliciosa",
+      sourceId: "bundled",
+      sourceName: "brunq bundled catalog",
+      sourceUrl: "app://bundled-catalog",
+      fetchedAt: "2026-12-10T09:00:00.000Z",
+      payload: { watering: "Water roughly every 14 days.", tips: [] },
+    };
+    await careInfoRepository.upsert(row);
+
+    render(<InfoSection plant={plant} species={species} />);
+    expect(await screen.findByText(/Water roughly every 7 days\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Water roughly every 14 days\./)).not.toBeInTheDocument();
+  });
+
+  it("never rewrites curated bundled watering advice", async () => {
+    const species = await monsteraRow();
+    const plant: PlantRow = {
+      id: "curated-plant",
+      speciesId: "monstera-deliciosa",
+      addedAt: "2026-12-01",
+      activities: [
+        {
+          type: "watering",
+          intervalDays: 7,
+          lastCompletedAt: null,
+          nextDueAt: "2026-12-08",
+        },
+      ],
+    };
+    const row: CareInfoRow = {
+      id: "monstera-deliciosa::bundled",
+      speciesId: "monstera-deliciosa",
+      sourceId: "bundled",
+      sourceName: "brunq bundled catalog",
+      sourceUrl: "app://bundled-catalog",
+      fetchedAt: "2026-12-10T09:00:00.000Z",
+      payload: {
+        watering: "Water thoroughly when the top 3-5 cm of soil dries out.",
+        tips: [],
+      },
+    };
+    await careInfoRepository.upsert(row);
+
+    render(<InfoSection plant={plant} species={species} />);
+    expect(
+      await screen.findByText(/Water thoroughly when the top 3-5 cm of soil dries out\./),
+    ).toBeInTheDocument();
+  });
 });
 
 /* ------------------------------------------------------------------ */
@@ -197,6 +263,7 @@ function perenualRowFixture(options: {
     commonName: string;
     scientificNames: string[];
     description?: string;
+    watering?: string;
   };
   careGuides: unknown[];
 }): CareInfoRow {
@@ -332,6 +399,174 @@ describe("InfoSection Perenual enrichment (003 US1)", () => {
     expect(await screen.findByText(/Trim with <i>clean<\/i> tools only\./)).toBeInTheDocument();
     expect(container.querySelector("b")).toBeNull();
     expect(container.querySelector("i")).toBeNull();
+  });
+
+  it("renders each care-guide section as its own block, with watering prose from the guide", async () => {
+    await seedMatchRecord({
+      state: "matched",
+      selectedId: 901,
+      candidates: [],
+      matchedBy: "botanical",
+      checkedAt: "2026-12-10T08:30:00.000Z",
+    });
+    await careInfoRepository.upsert(
+      perenualRowFixture({
+        details: {
+          externalId: 901,
+          commonName: "Begonia 'River Nile'",
+          scientificNames: ["Begonia 'River Nile'"],
+          description: "A synthetic begonia description.",
+          watering: "Average water needs",
+        },
+        careGuides: [
+          {
+            id: "1977",
+            type: "pruning",
+            description: "Prune damaged foliage in spring.",
+          },
+          {
+            id: "1969",
+            type: "watering",
+            description: "Water about once a week, letting the soil dry a bit.",
+          },
+        ],
+      }),
+    );
+    const plant = await addPlant(true);
+    render(<DetailHarness plantId={plant.id} enrichment={stubService()} />);
+
+    // Sections appear one by one under readable headings.
+    expect(await screen.findByText("Pruning")).toBeInTheDocument();
+    expect(screen.getByText("Watering")).toBeInTheDocument();
+    expect(screen.getByText("Prune damaged foliage in spring.")).toBeInTheDocument();
+    // Watering prose comes from the care guide, not the coarse details summary.
+    expect(
+      screen.getByText("Water about once a week, letting the soil dry a bit."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Average water needs")).not.toBeInTheDocument();
+  });
+
+  it("falls back to the details watering summary when the guide has no watering section", async () => {
+    await seedMatchRecord({
+      state: "matched",
+      selectedId: 901,
+      candidates: [],
+      matchedBy: "botanical",
+      checkedAt: "2026-12-10T08:30:00.000Z",
+    });
+    await careInfoRepository.upsert(
+      perenualRowFixture({
+        details: {
+          externalId: 901,
+          commonName: "Window Monstera",
+          scientificNames: [MONSTERA_BOTANICAL],
+          watering: "Average water needs",
+        },
+        careGuides: [
+          {
+            id: "1977",
+            type: "pruning",
+            description: "Prune damaged foliage in spring.",
+          },
+        ],
+      }),
+    );
+    const plant = await addPlant(true);
+    render(<DetailHarness plantId={plant.id} enrichment={stubService()} />);
+
+    expect(await screen.findByText("Watering")).toBeInTheDocument();
+    expect(screen.getByText("Average water needs")).toBeInTheDocument();
+  });
+
+  it("offers the guide's cadence as a deliberate one-click interval change", async () => {
+    await seedMatchRecord({
+      state: "matched",
+      selectedId: 901,
+      candidates: [],
+      matchedBy: "botanical",
+      checkedAt: "2026-12-10T08:30:00.000Z",
+    });
+    await careInfoRepository.upsert(
+      perenualRowFixture({
+        careGuides: [
+          {
+            id: "1969",
+            type: "watering",
+            description:
+              "Begonias should be watered about once a week, letting the soil dry between waterings.",
+          },
+        ],
+      }),
+    );
+    await seedEnabledEnrichment();
+    const plant = await addPlant(true);
+    await plantsRepository.update(plant.id, {
+      activities: [
+        {
+          type: "watering",
+          intervalDays: 14,
+          lastCompletedAt: null,
+          nextDueAt: "2026-12-15",
+        },
+      ],
+    });
+
+    render(<DetailHarness plantId={plant.id} enrichment={stubService()} />);
+
+    expect(
+      await screen.findByText(/care guide suggests watering about every 7 days/i),
+    ).toBeInTheDocument();
+    // Nothing changes until the user applies the suggestion (FR-018).
+    expect(
+      (await plantsRepository.get(plant.id))?.activities[0]?.intervalDays,
+    ).toBe(14);
+
+    await userEvent.setup().click(
+      screen.getByRole("button", { name: /Use 7 days/ }),
+    );
+    await waitFor(async () => {
+      const stored = await plantsRepository.get(plant.id);
+      expect(
+        stored?.activities.find((activity) => activity.type === "watering")
+          ?.intervalDays,
+      ).toBe(7);
+    });
+  });
+
+  it("does not offer a suggestion when the interval already matches the guide", async () => {
+    await seedMatchRecord({
+      state: "matched",
+      selectedId: 901,
+      candidates: [],
+      matchedBy: "botanical",
+      checkedAt: "2026-12-10T08:30:00.000Z",
+    });
+    await careInfoRepository.upsert(
+      perenualRowFixture({
+        careGuides: [
+          { id: "1969", type: "watering", description: "Water once a week." },
+        ],
+      }),
+    );
+    await seedEnabledEnrichment();
+    const plant = await addPlant(true);
+    await plantsRepository.update(plant.id, {
+      activities: [
+        {
+          type: "watering",
+          intervalDays: 7,
+          lastCompletedAt: null,
+          nextDueAt: "2026-12-15",
+        },
+      ],
+    });
+
+    render(<DetailHarness plantId={plant.id} enrichment={stubService()} />);
+
+    expect(await screen.findByText(/Water once a week\./)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/care guide suggests watering/i),
+    ).not.toBeInTheDocument();
   });
 
   it("offers only persisted candidates for an ambiguous match and loads content after selection", async () => {

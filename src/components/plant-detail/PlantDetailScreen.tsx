@@ -1,13 +1,12 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { plantsRepository, speciesRepository } from "../../data/repositories";
-import { PlanSection } from "./PlanSection";
+import { ScheduleCard } from "./ScheduleCard";
 import { InfoSection } from "./InfoSection";
 import { AdjustPlanControl } from "./AdjustPlanControl";
 import { HistorySection } from "./HistorySection";
 import { EditDeleteSection } from "./EditDeleteSection";
 import { EmptyState, Typography } from "../../design";
 import { navigate } from "../../router";
-import { plantTitle } from "../shared/labels";
 import type { EnrichmentService } from "../../services/enrichment";
 
 /**
@@ -52,12 +51,8 @@ export function PlantDetailScreen(props: {
 
   return (
     <>
-      <Typography variant="screenTitle">{plantTitle(plant, species)}</Typography>
-      {plant.location !== undefined ? (
-        <Typography variant="muted">Location: {plant.location}</Typography>
-      ) : null}
+      <ScheduleCard plant={plant} species={species} />
       <EditDeleteSection plant={plant} species={species} />
-      <PlanSection plant={plant} species={species} />
       <InfoSection plant={plant} species={species} enrichment={props.enrichment} />
       <AdjustPlanControl plant={plant} />
       <HistorySection plantId={plant.id} />

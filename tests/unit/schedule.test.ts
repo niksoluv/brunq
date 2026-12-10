@@ -5,6 +5,7 @@ import {
   completeActivity,
   createCarePlan,
   dueState,
+  isValidISODate,
   nextDueAt,
   type ActivityState,
   type Adjustment,
@@ -175,5 +176,22 @@ describe("adjustActivity (domain contract §6)", () => {
     const adjusted = adjustActivity(done, 1, "2026-01-01");
     expect(adjusted.nextDueAt).toBe("2026-12-06"); // anchor + 1
     expect(adjusted.nextDueAt < "2026-12-08").toBe(true);
+  });
+});
+
+describe("isValidISODate (entry editing validation)", () => {
+  it("accepts real calendar dates in YYYY-MM-DD form", () => {
+    expect(isValidISODate("2026-12-10")).toBe(true);
+    expect(isValidISODate("2024-02-29")).toBe(true);
+    expect(isValidISODate("2026-01-01")).toBe(true);
+  });
+
+  it("rejects malformed or impossible dates", () => {
+    expect(isValidISODate("")).toBe(false);
+    expect(isValidISODate("2026-12-1")).toBe(false);
+    expect(isValidISODate("26-12-01")).toBe(false);
+    expect(isValidISODate("2026-13-01")).toBe(false);
+    expect(isValidISODate("2026-02-30")).toBe(false);
+    expect(isValidISODate("not-a-date")).toBe(false);
   });
 });

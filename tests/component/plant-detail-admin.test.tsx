@@ -67,7 +67,7 @@ describe("PlantDetailScreen admin (US4: FR-011, FR-012, FR-015)", () => {
     });
   });
 
-  it("shows the full immutable history without edit affordances (FR-012)", async () => {
+  it("shows the full history with explicit correction affordances (FR-012)", async () => {
     await seed();
     render(<PlantDetailScreen plantId="fern-a" />);
     expect(await screen.findByText(/History/)).toBeInTheDocument();
@@ -76,17 +76,24 @@ describe("PlantDetailScreen admin (US4: FR-011, FR-012, FR-015)", () => {
     expect(
       (await screen.findAllByText(/2026-11-20/)).length,
     ).toBeGreaterThanOrEqual(1);
-    // Immutability: no edit or delete controls for history entries.
+    // 004 follow-up: corrections are explicit controls on each entry.
     expect(
-      screen.queryByRole("button", { name: /edit history|delete history/i }),
-    ).not.toBeInTheDocument();
+      await screen.findByRole("button", {
+        name: "Edit Watering entry from 2026-11-20",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "Delete Watering entry from 2026-11-20",
+      }),
+    ).toBeInTheDocument();
     expect((await careLogRepository.byPlant("fern-a")).length).toBe(1);
   });
 
   it("edits optional plant details (data-model Plant.displayName/location)", async () => {
     await seed();
     render(<PlantDetailScreen plantId="fern-a" />);
-    await userEvent.setup().click(await screen.findByRole("button", { name: /Edit/i }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: /^Edit$/ }));
     const name = await screen.findByLabelText("Plant name");
     const location = await screen.findByLabelText("Plant location");
     expect(name).toHaveAttribute("maxlength", "60");

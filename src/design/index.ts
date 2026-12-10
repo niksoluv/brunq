@@ -24,4 +24,11 @@ export { Stack } from "./atoms/Stack";
 export {
   Typography,
   type TypographyVariant,
+  type TypographyColor,
 } from "./atoms/Typography";
+export {
+  ACTIVITY_DATE_COLOR,
+  type ActivityDateColor,
+} from "./activityColor";
+export { ActivityIcon } from "./atoms/ActivityIcon";
+export { ActivityAction } from "./atoms/ActivityAction";

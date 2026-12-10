@@ -873,7 +873,7 @@ export function createEnrichmentService(deps: EnrichmentServiceDeps): Enrichment
           sourceName: "Perenual",
           sourceUrl: "https://www.perenual.com/",
           fetchedAt: now(),
-          proposal: proposalForDetails(details),
+          proposal: proposalForDetails(details, careGuides),
         };
         emit("preview", "success", {
           externalSpeciesId: externalId,

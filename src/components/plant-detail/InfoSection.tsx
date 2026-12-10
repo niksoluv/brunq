@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
   careInfoRepository,
+  plantsRepository,
   settingsRepository,
   type CareInfoRow,
   type CareGuideSection,
@@ -15,9 +16,11 @@ import {
   getCareInfo,
   type EnrichmentService,
 } from "../../services/enrichment";
+import { careGuideWateringIntervalDays } from "../../services/perenual-mapping";
 import { PerenualError } from "../../services/perenual";
+import { adjustActivity } from "../../domain/schedule";
 import { SpeciesMatchPicker } from "./SpeciesMatchPicker";
-import { Banner, Card, EmptyState, Stack, Typography } from "../../design";
+import { Banner, Button, Card, EmptyState, Stack, Typography } from "../../design";
 
 /**
  * Care information & tips with per-source attribution (003 US1, FR-006..012).
@@ -36,71 +39,121 @@ function safeExternalProblem(error: unknown): string {
   return "Perenual content could not be loaded right now.";
 }
 
-function DetailField(props: { label: string; value?: string | string[] }): React.ReactElement | null {
-  if (props.value === undefined || props.value === null) return null;
-  const text = Array.isArray(props.value) ? props.value.join(", ") : props.value;
-  if (text.trim().length === 0) return null;
+/** Display label for a provider section type ("watering" → "Watering"). */
+function sectionLabel(type: string): string {
+  const trimmed = type.trim();
+  if (trimmed.length === 0) return "Care";
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+}
+
+function isWateringSection(section: CareGuideSection): boolean {
+  return section.type.trim().toLowerCase() === "watering";
+}
+
+/** One provider section, rendered as its own heading + prose block so long
+ *  guide text stays readable instead of being squeezed into a field grid. */
+function GuideSection(props: {
+  label: string;
+  description: string;
+}): React.ReactElement {
   return (
-    <Typography>
-      <strong>{props.label}:</strong> {text}
-    </Typography>
+    <div style={{ display: "grid", gap: 4, width: "100%" }}>
+      <Typography variant="cardTitle">{props.label}</Typography>
+      <Typography>{props.description}</Typography>
+    </div>
   );
 }
 
+/** Species identity and description shown above the guide sections. */
 function SpeciesDetails(props: { details: PerenualSpeciesDetails }): React.ReactElement {
   const details = props.details;
   return (
-    <Stack gap={0.5}>
-      <Typography>
-        <strong>{details.commonName}</strong>
-      </Typography>
+    <Stack direction="column" gap={0.5}>
+      <Typography variant="cardTitle">{details.commonName}</Typography>
       <Typography variant="muted">{details.scientificNames.join("; ")}</Typography>
-      <DetailField label="Description" value={details.description} />
-      <DetailField label="Family" value={details.family} />
-      <DetailField label="Origin" value={details.origin} />
-      <DetailField label="Type" value={details.type} />
-      <DetailField label="Cycle" value={details.cycle} />
-      <DetailField label="Watering" value={details.watering} />
-      <DetailField label="Sunlight" value={details.sunlight} />
-      <DetailField label="Care level" value={details.careLevel} />
+      {details.description !== undefined ? (
+        <Typography>{details.description}</Typography>
+      ) : null}
     </Stack>
   );
 }
 
-/** Plain-text guide sections, each standalone (CareGuideSection fields). */
-function CareGuides(props: { guides: CareGuideSection[] }): React.ReactElement {
+/** Plain-text guide sections, one block each (CareGuideSection fields).
+ *  Watering prose comes from the provider's care guide; when the guide has
+ *  no watering section the species-details watering summary is shown in its
+ *  place so watering guidance is never silently missing. */
+function CareGuides(props: {
+  guides: CareGuideSection[];
+  fallbackWatering?: string;
+}): React.ReactElement {
+  const guides = props.guides;
+  const hasWateringGuide = guides.some(isWateringSection);
+  const fallback = props.fallbackWatering;
+  const fallbackWatering =
+    !hasWateringGuide && fallback !== undefined && fallback.trim().length > 0
+      ? fallback
+      : undefined;
   return (
-    <Stack gap={0.5}>
-      <Typography>
-        <strong>Care guides</strong>
-      </Typography>
-      {props.guides.length === 0 ? (
+    <Stack direction="column" gap={1.5}>
+      <Typography variant="groupHeading">Care guide</Typography>
+      {guides.length === 0 ? (
         // Specific empty state when the provider offers no guide (FR-012);
         // available details remain visible beside it.
-        <Typography>Perenual has no care guide for this species.</Typography>
+        <>
+          {fallbackWatering !== undefined ? (
+            <GuideSection label="Watering" description={fallbackWatering} />
+          ) : null}
+          <Typography>Perenual has no care guide for this species.</Typography>
+        </>
       ) : (
-        props.guides.map((section) => (
-          <Stack key={section.id} gap={0}>
-            <Typography>
-              <strong>{section.type}</strong>
-            </Typography>
-            <Typography>{section.description}</Typography>
-          </Stack>
-        ))
+        <>
+          {guides.map((section) => (
+            <GuideSection
+              key={section.id}
+              label={sectionLabel(section.type)}
+              description={section.description}
+            />
+          ))}
+          {fallbackWatering !== undefined ? (
+            <GuideSection label="Watering" description={fallbackWatering} />
+          ) : null}
+        </>
       )}
     </Stack>
   );
 }
 
+const GENERATED_WATER_LINE = /^Water roughly every \d+ days\.$/;
+
+/**
+ * The bundled "Water roughly every N days." sentence is generated from the
+ * species baseline. If this plant's watering interval was adjusted, show the
+ * plant's actual interval so the advice matches the visible schedule; curated
+ * provider notes are shown untouched.
+ */
+function bundledWateringLine(
+  payloadWatering: string | undefined,
+  plant: PlantRow,
+): string | undefined {
+  if (payloadWatering === undefined) return undefined;
+  if (!GENERATED_WATER_LINE.test(payloadWatering)) return payloadWatering;
+  const watering = plant.activities.find((activity) => activity.type === "watering");
+  return watering === undefined
+    ? payloadWatering
+    : `Water roughly every ${watering.intervalDays} days.`;
+}
+
 function SnapshotCard(props: { snapshot: CareInfoRow }): React.ReactElement {
   const snapshot = props.snapshot;
+  const details = snapshot.payload.speciesDetails;
   return (
     <Card>
-      <Stack gap={1}>
-        {snapshot.payload.speciesDetails !== undefined ? (
-          <SpeciesDetails details={snapshot.payload.speciesDetails} />
-        ) : null}
-        <CareGuides guides={snapshot.payload.careGuides ?? []} />
+      <Stack direction="column" gap={2}>
+        {details !== undefined ? <SpeciesDetails details={details} /> : null}
+        <CareGuides
+          guides={snapshot.payload.careGuides ?? []}
+          fallbackWatering={details?.watering}
+        />
         <Typography variant="attribution">
           Source: {snapshot.sourceName} · {snapshot.sourceUrl} · Fetched:{" "}
           {snapshot.fetchedAt}
@@ -161,6 +214,8 @@ export function InfoSection(props: {
   const [selecting, setSelecting] = useState(false);
   const [matchBusy, setMatchBusy] = useState(false);
   const [refreshBusy, setRefreshBusy] = useState(false);
+  const [intervalBusy, setIntervalBusy] = useState(false);
+  const [intervalProblem, setIntervalProblem] = useState<string | null>(null);
   const attempted = useRef<Set<string>>(new Set());
 
   /** A corrupt persisted record ("matched" without a usable id) is terminal. */
@@ -252,6 +307,32 @@ export function InfoSection(props: {
   };
 
   /**
+   * Explicit "use the guide's cadence" action. External content NEVER
+   * changes this plant's schedule on its own (FR-018); the user applies the
+   * suggestion deliberately, and only future occurrences are recomputed.
+   */
+  const applySuggestedInterval = (days: number): void => {
+    const watering = props.plant.activities.find(
+      (activity) => activity.type === "watering",
+    );
+    if (watering === undefined || intervalBusy) return;
+    setIntervalBusy(true);
+    setIntervalProblem(null);
+    void plantsRepository
+      .update(props.plant.id, {
+        activities: props.plant.activities.map((activity) =>
+          activity.type === "watering"
+            ? adjustActivity(activity, days, props.plant.addedAt)
+            : activity,
+        ),
+      })
+      .catch(() =>
+        setIntervalProblem("The watering interval could not be updated."),
+      )
+      .finally(() => setIntervalBusy(false));
+  };
+
+  /**
    * Explicit retry, dispatched by state: a confirmed identity retries the
    * CONTENT ONLY (no botanical re-lookup — US2); unresolved/matching states
    * retry the match itself (match retry stays separate per contract).
@@ -274,10 +355,10 @@ export function InfoSection(props: {
     busy: boolean,
     busyText: string,
   ): React.ReactElement => (
-    <Stack gap={0.5}>
-      <button type="button" aria-label={label} disabled={busy || selecting} onClick={onClick}>
+    <Stack direction="column" gap={0.5}>
+      <Button onClick={onClick} disabled={busy || selecting} ariaLabel={label}>
         {label}
-      </button>
+      </Button>
       {busy ? <Typography variant="muted">{busyText}</Typography> : null}
     </Stack>
   );
@@ -289,12 +370,26 @@ export function InfoSection(props: {
     "Checking Perenual again…",
   );
 
+  // A care-guide cadence different from the plant's watering interval is
+  // offered as an explicit one-click suggestion, never applied automatically.
+  const suggestedDays =
+    snapshot !== null && snapshot !== undefined
+      ? careGuideWateringIntervalDays(snapshot.payload.careGuides ?? [])
+      : undefined;
+  const currentWateringDays = props.plant.activities.find(
+    (activity) => activity.type === "watering",
+  )?.intervalDays;
+  const showIntervalSuggestion =
+    suggestedDays !== undefined &&
+    currentWateringDays !== undefined &&
+    suggestedDays !== currentWateringDays;
+
   let perenualState: React.ReactElement;
   if (matchBroken) {
     // Defensive terminal state for a corrupt persisted record ("matched"
     // without a usable selectedId): specific message + match retry.
     perenualState = (
-      <Stack gap={1}>
+      <Stack direction="column" gap={1}>
         <Card>
           <Typography>
             The stored Perenual match is unusable on this device — try
@@ -308,7 +403,7 @@ export function InfoSection(props: {
     // Ambiguity: candidates from the persisted record only; no content is
     // requested until a candidate is picked (FR-006).
     perenualState = (
-      <Stack gap={1}>
+      <Stack direction="column" gap={1}>
         <SpeciesMatchPicker
           speciesId={useInfoFor}
           candidates={match.candidates}
@@ -320,7 +415,7 @@ export function InfoSection(props: {
     );
   } else if (match?.state === "none") {
     perenualState = (
-      <Stack gap={1}>
+      <Stack direction="column" gap={1}>
         <Card>
           <Typography>
             Perenual has no external match for this species. Bundled advice
@@ -334,17 +429,38 @@ export function InfoSection(props: {
     // Cached content: readable offline/while disabled/blocked, original
     // timestamp, with an explicit content-only Refresh control (US2).
     perenualState = (
-      <Stack gap={1}>
-        {externalProblem !== null ? (
-          <Banner kind="warning">{externalProblem}</Banner>
-        ) : null}
-        <SnapshotCard snapshot={snapshot} />
+      <Stack direction="column" gap={1}>
         {actionButton(
           "Refresh content",
           refreshContent,
           refreshBusy,
           "Refreshing Perenual content…",
         )}
+        {externalProblem !== null ? (
+          <Banner kind="warning">{externalProblem}</Banner>
+        ) : null}
+        <SnapshotCard snapshot={snapshot} />
+        {showIntervalSuggestion && suggestedDays !== undefined ? (
+          <Card>
+            <Stack direction="column" gap={1}>
+              <Typography>
+                Perenual's care guide suggests watering about every{" "}
+                {suggestedDays} days.
+              </Typography>
+              {intervalProblem !== null ? (
+                <Typography variant="muted">{intervalProblem}</Typography>
+              ) : null}
+              <Button
+                disabled={intervalBusy}
+                onClick={() => applySuggestedInterval(suggestedDays)}
+              >
+                {intervalBusy
+                  ? "Updating…"
+                  : `Use ${suggestedDays} days`}
+              </Button>
+            </Stack>
+          </Card>
+        ) : null}
       </Stack>
     );
   } else if (!enrichmentOn) {
@@ -356,7 +472,7 @@ export function InfoSection(props: {
       snapshot === undefined || snapshot === null
         ? externalProblem !== null
           ? (
-              <Stack gap={1}>
+              <Stack direction="column" gap={1}>
                 <Banner kind="warning">{externalProblem}</Banner>
                 {actionButton(
                   "Try again",
@@ -372,7 +488,7 @@ export function InfoSection(props: {
     // Unresolved match with a terminal failure (gate or provider): visible,
     // specific, bundled advice unaffected, and an explicit MATCH retry.
     perenualState = (
-      <Stack gap={1}>
+      <Stack direction="column" gap={1}>
         <Banner kind="warning">{externalProblem}</Banner>
         {matchRetryButton}
       </Stack>
@@ -382,6 +498,11 @@ export function InfoSection(props: {
       <Typography variant="muted">Looking for a Perenual match…</Typography>
     );
   }
+
+  const waterText =
+    bundled !== undefined && bundled !== null
+      ? bundledWateringLine(bundled.payload.watering, props.plant)
+      : undefined;
 
   return (
     <>
@@ -401,10 +522,10 @@ export function InfoSection(props: {
           <Typography variant="muted">No bundled tips available for this species.</Typography>
         ) : (
           <Card>
-            <Stack gap={0.5}>
-              {bundled.payload.watering !== undefined ? (
+            <Stack direction="column" gap={0.5}>
+              {waterText !== undefined ? (
                 <Typography>
-                  <strong>Water:</strong> {bundled.payload.watering}
+                  <strong>Water:</strong> {waterText}
                 </Typography>
               ) : null}
               {bundled.payload.light !== undefined ? (

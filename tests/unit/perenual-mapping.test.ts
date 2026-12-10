@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  careGuideWateringIntervalDays,
   exactWateringIntervalDays,
   findExternalDuplicate,
   mapSpeciesDetails,
@@ -14,6 +15,7 @@ import {
   parseSpeciesListPage,
   proposalForDetails,
   resolveBotanicalMatch,
+  wateringIntervalFromText,
   type BotanicalMatchOutcome,
   type LocalSpeciesIdentity,
 } from "../../src/services/perenual-mapping";
@@ -307,6 +309,97 @@ describe("proposalForDetails (data-model §4 Starting Care Plan Proposal)", () =
       expect(proposal.wateringIntervalDays).toBeLessThanOrEqual(120);
       expect(proposal.origin === "perenual" || proposal.origin === "generic").toBe(true);
     }
+  });
+
+  it("falls back to an unambiguous care-guide cadence when the benchmark is absent", () => {
+    const proposal = proposalForDetails(
+      {
+        externalId: 1216,
+        commonName: "begonia",
+        scientificNames: ["Begonia 'River Nile'"],
+      },
+      [
+        {
+          id: "1969",
+          type: "watering",
+          description:
+            "Begonias should be watered about once a week. In warm weather, twice a week.",
+        },
+      ],
+    );
+    expect(proposal).toEqual({
+      externalId: 1216,
+      wateringIntervalDays: 7,
+      origin: "perenual",
+      activities: ["watering"],
+    });
+  });
+
+  it("prefers the exact benchmark over any care-guide cadence", () => {
+    const proposal = proposalForDetails(
+      {
+        externalId: 901,
+        commonName: "Window Monstera",
+        scientificNames: ["Monstera deliciosa"],
+        wateringIntervalDays: 10,
+      },
+      [{ id: "7100", type: "watering", description: "Water once a week." }],
+    );
+    expect(proposal.wateringIntervalDays).toBe(10);
+  });
+});
+
+describe("care-guide watering cadence (proposal fallback)", () => {
+  it("reads common cadence phrasings into day intervals", () => {
+    const cases: Array<[string, number]> = [
+      ["Water about once a week.", 7],
+      ["Water once per week.", 7],
+      ["Water twice a week.", 4],
+      ["Water three times a week.", 2],
+      ["Water every 10 days.", 10],
+      ["Water every two weeks.", 14],
+      ["Water once every two weeks.", 14],
+      ["Water every other week.", 14],
+      ["Water once a month.", 30],
+      ["Weekly watering is best.", 7],
+      ["Water daily.", 1],
+    ];
+    for (const [text, days] of cases) {
+      expect(wateringIntervalFromText(text), text).toBe(days);
+    }
+  });
+
+  it("uses the first cadence mentioned in the guide", () => {
+    expect(
+      wateringIntervalFromText(
+        "Water about once a week, letting the soil dry out. During warm weather, water twice a week.",
+      ),
+    ).toBe(7);
+  });
+
+  it("refuses ranges, out-of-range values, and prose without a cadence", () => {
+    for (const text of [
+      "Water every 2–3 weeks.",
+      "Water every 2 to 3 weeks.",
+      "Water every 200 days.",
+      "Water when the top centimetre of soil feels dry.",
+    ]) {
+      expect(wateringIntervalFromText(text), text).toBeUndefined();
+    }
+  });
+
+  it("only considers watering sections of the guide", () => {
+    const guides = [
+      { id: "1", type: "pruning", description: "Prune once a week." },
+      { id: "2", type: "sunlight", description: "Bright, indirect light." },
+    ];
+    expect(careGuideWateringIntervalDays(guides)).toBeUndefined();
+    expect(
+      careGuideWateringIntervalDays([
+        ...guides,
+        { id: "3", type: "watering", description: "Water once a week." },
+      ]),
+    ).toBe(7);
   });
 });
 

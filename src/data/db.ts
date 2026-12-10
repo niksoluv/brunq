@@ -10,6 +10,41 @@ export type ActivityType =
   | "repotting"
   | "humidity";
 
+/**
+ * Validated external species identity returned by the provider
+ * (data-model.md §2). Contains no credential and no raw provider response.
+ */
+export interface ExternalSpeciesSummary {
+  /** Positive integer Perenual species ID. */
+  id: number;
+  /** Non-empty provider common name. */
+  commonName: string;
+  /** Validated name array; at least one value for botanical matching. */
+  scientificNames: string[];
+  /** Other names; default [] when the provider returns null/absent. */
+  otherNames: string[];
+}
+
+/** data-model.md §2 PerenualMatch.state — controls whether content may be fetched. */
+export type PerenualMatchState = "matched" | "needsSelection" | "none";
+
+/** data-model.md §2 PerenualMatch.matchedBy. */
+export type PerenualMatchedBy = "botanical" | "user" | "external";
+
+/**
+ * Provider lookup state for one local species (data-model.md §2).
+ * `selectedId` is required for "matched" and forbidden for other states;
+ * `candidates` is a non-empty array for "needsSelection" and empty otherwise.
+ */
+export interface PerenualMatch {
+  state: PerenualMatchState;
+  selectedId?: number;
+  candidates: ExternalSpeciesSummary[];
+  matchedBy?: PerenualMatchedBy;
+  /** ISO datetime of the latest match lookup/selection. */
+  checkedAt: string;
+}
+
 /** Catalog row: read-only at runtime, seeded from src/data/seed/species.json. */
 export interface SpeciesRow {
   id: string;
@@ -34,6 +69,15 @@ export interface SpeciesRow {
     waterNote?: string;
   };
   sourceNote: string;
+  /** data-model.md §2 — missing/"bundled" for seed rows; "perenual" for an
+   *  external-only species added by the user. Non-indexed, optional for
+   *  backward compatibility with pre-existing rows (no migration). */
+  catalogOrigin?: "bundled" | "perenual";
+  /** data-model.md §2 — source of `careBaseline`; missing means bundled.
+   *  Existing plant schedules never read changes to it retroactively. */
+  baselineOrigin?: "bundled" | "perenual" | "generic";
+  /** data-model.md §2 — provider lookup state for this local species. */
+  perenual?: PerenualMatch;
 }
 
 /** One recurring care activity stored on the plant (data-model.md). */
@@ -67,6 +111,59 @@ export interface CareLogRow {
   note?: string;
 }
 
+/**
+ * Validated Perenual species details ready for display (data-model.md §3).
+ * Remote image/HTML fields are ignored; raw provider responses are never
+ * persisted. `wateringIntervalDays` exists only for a structured
+ * watering benchmark with unit "days" and one integer value 1–120.
+ */
+export interface PerenualSpeciesDetails {
+  externalId: number;
+  commonName: string;
+  scientificNames: string[];
+  /** Optional plain-text display fields — absent when the provider omits
+   *  them (mapped from null/empty values). */
+  description?: string;
+  family?: string;
+  origin?: string[];
+  type?: string;
+  cycle?: string;
+  watering?: string;
+  sunlight?: string[];
+  careLevel?: string;
+  /** Exact integer 1–120; ranges/prose/other units produce no interval. */
+  wateringIntervalDays?: number;
+}
+
+/**
+ * One validated care-guide section (data-model.md §3): plain text only,
+ * never a schedule interval.
+ */
+export interface CareGuideSection {
+  /** Provider section identifier. */
+  id: string;
+  /** Non-empty provider section type, preserved as plain text. */
+  type: string;
+  /** Non-empty plain-text guidance. */
+  description: string;
+}
+
+/** Cached care-information payload. Bundled rows keep the legacy fields
+ *  (`watering`, `light`, `temperature`, `tips`); Perenual snapshots use the
+ *  additive optional fields below — optional at the storage-type level only
+ *  for backward compatibility (data-model.md §3). */
+export interface CareInfoPayload {
+  watering?: string;
+  light?: string;
+  temperature?: string;
+  tips: string[];
+  /** Required for a successful Perenual snapshot; absent on bundled rows. */
+  speciesDetails?: PerenualSpeciesDetails;
+  /** Required array for a successful Perenual snapshot; [] means the
+   *  provider has no guide for the species. */
+  careGuides?: CareGuideSection[];
+}
+
 /** Cached externally sourced care info, attributed and timestamped. */
 export interface CareInfoRow {
   /** `${speciesId}::${sourceId}` (data-model.md → CareInfoCache.id) */
@@ -78,20 +175,35 @@ export interface CareInfoRow {
   sourceUrl: string;
   /** ISO datetime — staleness display (data-model.md → CareInfoCache.fetchedAt) */
   fetchedAt: string;
-  payload: {
-    watering?: string;
-    light?: string;
-    temperature?: string;
-    tips: string[];
-  };
+  externalSpeciesId?: number;
+  /** data-model.md §3 — required when sourceId is "perenual": must equal
+   *  the species' selected Perenual ID so display follows a changed match.
+   *  Bundled rows never set it. */
+  payload: CareInfoPayload;
 }
 
-/** Single settings document; enrichmentApiKey never leaves this store. */
+/** Persistent Enrichment Connection Preference outcomes (data-model.md §1).
+ *  Transient UI statuses (validating/offline/timeout/network/service/…)
+ *  are deliberately not persisted. */
+export type EnrichmentStatus = "connected" | "invalid" | "forbidden" | "quota";
+
+/** Single settings document; enrichmentApiKey never leaves this store (FR-003). */
 export interface SettingsRow {
   id: string;
   /** default false; opt-in only (FR-016) */
   notificationsEnabled: boolean;
+  /** Personal Perenual credential (data-model.md §1, existing field):
+   *  device-local, never displayed unmasked, exported, logged, or copied. */
   enrichmentApiKey?: string;
+  /** data-model.md §1 — default false; missing value reads as disabled.
+   *  May be true only with a configured credential that passed validation. */
+  enrichmentEnabled?: boolean;
+  /** data-model.md §1 — latest persistent blocking/connection outcome.
+   *  Absent before validation or after credential removal. */
+  enrichmentStatus?: EnrichmentStatus;
+  /** data-model.md §1 — ISO datetime for enrichmentStatus; no message,
+   *  URL, or credential is attached. */
+  enrichmentStatusAt?: string;
 }
 
 export const db = new Dexie("brunq-plant-care") as Dexie & {

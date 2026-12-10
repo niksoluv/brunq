@@ -66,4 +66,97 @@ describe("Combobox atom (library-standard, clarification Q2)", () => {
     await user.keyboard("{Escape}");
     expect(onPick).not.toHaveBeenCalled();
   });
+
+  describe("origin/duplicate result metadata (003 T003/T005, FR-013/FR-014)", () => {
+    /** Same display labels on purpose: identity must come from ids. */
+    const MIXED_ORIGIN_OPTIONS = [
+      {
+        id: "bundled:violet-starbloom",
+        primary: "Violet Starbloom",
+        secondary: "Starbloom violacea",
+        originLabel: "Bundled catalog",
+      },
+      {
+        id: "perenual:101",
+        primary: "Violet Starbloom",
+        secondary: "Starbloom violacea",
+        originLabel: "Perenual external species",
+        duplicate: true,
+      },
+    ];
+
+    it("renders origin labels accessibly per option", async () => {
+      render(
+        <Combobox
+          label="Search species"
+          options={MIXED_ORIGIN_OPTIONS}
+          onPick={() => undefined}
+        />,
+      );
+      await userEvent
+        .setup()
+        .type(screen.getByLabelText("Search species"), "violet");
+      expect(
+        screen.getByRole("option", { name: /Bundled catalog/ }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("option", { name: /Perenual external species/ }),
+      ).toBeInTheDocument();
+    });
+
+    it("marks the likely duplicate option with visible text", async () => {
+      render(
+        <Combobox
+          label="Search species"
+          options={MIXED_ORIGIN_OPTIONS}
+          onPick={() => undefined}
+        />,
+      );
+      await userEvent
+        .setup()
+        .type(screen.getByLabelText("Search species"), "violet");
+      expect(
+        screen.getByRole("option", { name: /Likely duplicate/ }),
+      ).toBeInTheDocument();
+      expect(screen.getAllByRole("option").length).toBe(2);
+    });
+
+    it("keeps collision-free option identities when labels match", async () => {
+      const onPick = vi.fn();
+      render(
+        <Combobox
+          label="Search species"
+          options={MIXED_ORIGIN_OPTIONS}
+          onPick={onPick}
+        />,
+      );
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText("Search species"), "violet");
+      // autoHighlight is on the first option: keyboard selection resolves by
+      // id even though both options share a display label.
+      await user.keyboard("{Enter}");
+      expect(onPick).toHaveBeenCalledTimes(1);
+      expect(onPick).toHaveBeenCalledWith(MIXED_ORIGIN_OPTIONS[0]);
+    });
+
+    it("keyboard-selects a metadata option and carries its identity (FR-012)", async () => {
+      const onPick = vi.fn();
+      render(
+        <Combobox
+          label="Search species"
+          options={MIXED_ORIGIN_OPTIONS}
+          onPick={onPick}
+        />,
+      );
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText("Search species"), "violet");
+      await user.keyboard("{ArrowDown}");
+      await user.keyboard("{Enter}");
+      expect(onPick).toHaveBeenCalledWith(MIXED_ORIGIN_OPTIONS[1]);
+      expect(onPick.mock.calls[0]![0]).toMatchObject({
+        id: "perenual:101",
+        duplicate: true,
+      });
+    });
+  });
 });

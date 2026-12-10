@@ -8,6 +8,12 @@ export interface ComboboxOption {
   primary: string;
   /** Botanical name — v1 muted " — secondary" suffix when present. */
   secondary?: string;
+  /** Optional provenance line rendered in the option list only (e.g.
+   *  "Bundled catalog", "Perenual external species") — 003 FR-013/FR-014. */
+  originLabel?: string;
+  /** True when the screen flags the option as a likely bundled duplicate;
+   *  rendered as visible text so identity is never implicit. */
+  duplicate?: boolean;
 }
 
 export interface ComboboxProps {
@@ -46,6 +52,16 @@ export function Combobox(props: ComboboxProps): React.ReactElement {
           {option.primary}
           {option.secondary !== undefined ? (
             <span style={{ opacity: 0.7 }}> — {option.secondary}</span>
+          ) : null}
+          {option.originLabel !== undefined ? (
+            <span style={{ opacity: 0.6, marginInlineStart: 6 }}>
+              {option.originLabel}
+            </span>
+          ) : null}
+          {option.duplicate === true ? (
+            <span style={{ opacity: 0.7, marginInlineStart: 6 }}>
+              Likely duplicate — already in your catalog
+            </span>
           ) : null}
         </li>
       )}

@@ -61,4 +61,53 @@ describe("TextField atom", () => {
     expect(input).toHaveAttribute("min", "1");
     expect(input).toHaveAttribute("max", "365");
   });
+
+  describe("password/credential masking (003 T003, FR-002)", () => {
+    it("masks credential entry and blocks saved-credential autocomplete", () => {
+      render(
+        <TextField
+          label="Perenual key"
+          value=""
+          onChange={() => undefined}
+          type="password"
+        />,
+      );
+      const input = screen.getByLabelText("Perenual key");
+      expect(input).toHaveAttribute("type", "password");
+      // The browser must not offer its saved credentials for this
+      // app-local personal key (credential autocomplete semantics).
+      expect(input).toHaveAttribute("autocomplete", "new-password");
+    });
+
+    it("never renders a typed credential as visible text (FR-003)", async () => {
+      function Host(): React.ReactElement {
+        const [value, setValue] = React.useState("");
+        return (
+          <TextField
+            label="Perenual key"
+            value={value}
+            onChange={setValue}
+            type="password"
+          />
+        );
+      }
+      render(<Host />);
+      await userEvent
+        .setup()
+        .type(screen.getByLabelText("Perenual key"), "sentinel-typing-value");
+      expect(screen.getByLabelText("Perenual key")).toHaveValue(
+        "sentinel-typing-value",
+      );
+      // Masking is enforced beyond the visual type: the typed value appears
+      // nowhere in rendered text content, only as the input's own value.
+      expect(document.body.textContent).not.toContain("sentinel-typing-value");
+    });
+
+    it("keeps text/number fields free of password semantics", () => {
+      render(<TextField label="Name" value="" onChange={() => undefined} />);
+      const input = screen.getByLabelText("Name");
+      expect(input).not.toHaveAttribute("type", "password");
+      expect(input).not.toHaveAttribute("autocomplete", "new-password");
+    });
+  });
 });

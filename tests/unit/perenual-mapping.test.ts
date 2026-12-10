@@ -1,0 +1,411 @@
+/**
+ * Pure Perenual mapping/matching unit tests (003 T011).
+ * All inputs are the synthetic fixtures in tests/fixtures/perenual.ts —
+ * no network, no storage, no credential (the sentinel never appears here
+ * because the pure layer never sees a credential).
+ */
+import { describe, expect, it } from "vitest";
+import {
+  exactWateringIntervalDays,
+  findExternalDuplicate,
+  mapSpeciesDetails,
+  normalizeBotanical,
+  parseCareGuidePage,
+  parseSpeciesListPage,
+  resolveBotanicalMatch,
+  type BotanicalMatchOutcome,
+  type LocalSpeciesIdentity,
+} from "../../src/services/perenual-mapping";
+import {
+  benchmarkValueEmpty,
+  benchmarkExactDays,
+  benchmarkOtherUnit,
+  benchmarkProse,
+  benchmarkRangeDays,
+  benchmarkValueAboveRange,
+  benchmarkValueNonInteger,
+  benchmarkValueZero,
+  careGuideEmpty,
+  careGuideEmptyDescription,
+  careGuideMissingId,
+  careGuideMissingPagination,
+  careGuideMissingType,
+  careGuideNullData,
+  careGuidePageOne,
+  careGuidePageTwo,
+  careGuideWrongSpeciesItem,
+  speciesDetailsBadId,
+  speciesDetailsFull,
+  speciesDetailsMinimal,
+  speciesDetailsMultiName,
+  speciesDetailsNoScientificName,
+  speciesDetailsNonObject,
+  speciesDetailsRangeBenchmark,
+  speciesDetailsWrongId,
+  speciesListBadItemId,
+  speciesListDataNotArray,
+  speciesListEmpty,
+  speciesListEmptyCommonName,
+  speciesListMissingPagination,
+  speciesListNoScientificName,
+  speciesListNonObjectItem,
+  speciesListNonStringScientificName,
+  speciesListPageOne,
+  speciesListPageTwo,
+  speciesListZeroItemId,
+} from "../fixtures/perenual";
+
+describe("parseSpeciesListPage (data-model §2 ExternalSpeciesSummary)", () => {
+  it("maps page-one items with pagination metadata", () => {
+    const page = parseSpeciesListPage(speciesListPageOne);
+    expect(page.currentPage).toBe(1);
+    expect(page.lastPage).toBe(2);
+    expect(page.total).toBe(4);
+    expect(page.results).toHaveLength(3);
+    expect(page.results[0]).toEqual({
+      id: 101,
+      commonName: "Violet Starbloom",
+      scientificNames: ["Starbloom violacea"],
+      otherNames: ["Star Bloom", "Purple Starbloom"],
+    });
+    expect(page.results[1]!.otherNames).toEqual([]); // provider null → []
+    expect(page.results[2]!.otherNames).toEqual([]); // provider [] as-is
+    expect(page.results[2]!.scientificNames).toEqual([
+      "Sunlace cuprea",
+      "Sunlace minor",
+    ]);
+  });
+
+  it("maps the declared second page independently", () => {
+    const page = parseSpeciesListPage(speciesListPageTwo);
+    expect(page.currentPage).toBe(2);
+    expect(page.results).toEqual([
+      {
+        id: 201,
+        commonName: "Amber Thornwood",
+        scientificNames: ["Thornwood ambar"],
+        otherNames: ["Amber Thorn"],
+      },
+    ]);
+  });
+
+  it("keeps a missing other_name list empty and drops unknown fields", () => {
+    const page = parseSpeciesListPage({
+      current_page: 1,
+      last_page: 1,
+      total: 1,
+      data: [
+        {
+          id: 5,
+          common_name: "Violet Starbloom",
+          scientific_name: ["Starbloom violacea"],
+          image_url: "https://images.invalid/synthetic.jpg",
+        },
+      ],
+    });
+    // Unknown provider fields (images, filters) never reach the summary.
+    expect(page.results[0]).toEqual({
+      id: 5,
+      commonName: "Violet Starbloom",
+      scientificNames: ["Starbloom violacea"],
+      otherNames: [],
+    });
+  });
+
+  it("accepts a valid empty result page", () => {
+    const page = parseSpeciesListPage(speciesListEmpty);
+    expect(page.results).toEqual([]);
+    expect(page.total).toBe(0);
+  });
+
+  it("rejects malformed envelopes/pagination", () => {
+    expect(() => parseSpeciesListPage(speciesListMissingPagination)).toThrow();
+    expect(() => parseSpeciesListPage(speciesListDataNotArray)).toThrow();
+    expect(() => parseSpeciesListPage(speciesListNonObjectItem)).toThrow();
+    expect(() => parseSpeciesListPage(null)).toThrow();
+  });
+
+  it("rejects invalid species identities", () => {
+    expect(() => parseSpeciesListPage(speciesListBadItemId)).toThrow();
+    expect(() => parseSpeciesListPage(speciesListZeroItemId)).toThrow();
+    expect(() => parseSpeciesListPage(speciesListEmptyCommonName)).toThrow();
+    expect(() => parseSpeciesListPage(speciesListNoScientificName)).toThrow();
+    expect(() => parseSpeciesListPage(speciesListNonStringScientificName)).toThrow();
+  });
+});
+
+describe("mapSpeciesDetails (data-model §3 PerenualSpeciesDetails)", () => {
+  it("maps full details including the exact day benchmark (7 days)", () => {
+    // toEqual pins the key set: images and unknown fields stay dropped.
+    expect(mapSpeciesDetails(speciesDetailsFull, 101)).toEqual({
+      externalId: 101,
+      commonName: "Violet Starbloom",
+      scientificNames: ["Starbloom violacea"],
+      family: "Synthetaceae",
+      origin: ["Synthetic Isles"],
+      type: "Flowering plant",
+      cycle: "Perennial",
+      watering: "Average water needs",
+      sunlight: ["Bright indirect", "Morning sun"],
+      description:
+        "Slow-growing evergreen with violet, star-shaped blooms that open in late morning.",
+      careLevel: "Easy",
+      wateringIntervalDays: 7,
+    });
+  });
+
+  it("maps minimal details with every optional field absent", () => {
+    expect(mapSpeciesDetails(speciesDetailsMinimal, 102)).toEqual({
+      externalId: 102,
+      commonName: "Silver Fernmark",
+      scientificNames: ["Fernmark argentea"],
+    });
+    const details = mapSpeciesDetails(speciesDetailsMinimal, 102);
+    expect(details.wateringIntervalDays).toBeUndefined();
+    expect(details.description).toBeUndefined();
+    expect(details.family).toBeUndefined();
+    expect(details.origin).toBeUndefined();
+    expect(details.type).toBeUndefined();
+  });
+
+  it("keeps two scientific names and drops a non-integer benchmark value", () => {
+    const details = mapSpeciesDetails(speciesDetailsMultiName, 103);
+    expect(details.scientificNames).toEqual(["Sunlace cuprea", "Sunlace minor"]);
+    expect(details.wateringIntervalDays).toBeUndefined();
+  });
+
+  it("keeps range-benchmark details valid without an interval", () => {
+    const details = mapSpeciesDetails(speciesDetailsRangeBenchmark, 201);
+    expect(details.externalId).toBe(201);
+    expect(details.wateringIntervalDays).toBeUndefined();
+  });
+
+  it("rejects wrong/invalid identities", () => {
+    expect(() => mapSpeciesDetails(speciesDetailsWrongId, 101)).toThrow();
+    expect(() => mapSpeciesDetails(speciesDetailsBadId, 101)).toThrow();
+    expect(() => mapSpeciesDetails(speciesDetailsNoScientificName, 101)).toThrow();
+    expect(() => mapSpeciesDetails(speciesDetailsNonObject, 101)).toThrow();
+  });
+});
+
+describe("exactWateringIntervalDays (data-model §3 benchmark rule)", () => {
+  it("accepts one integer in the 1–120 day domain only", () => {
+    expect(exactWateringIntervalDays(benchmarkExactDays)).toBe(7);
+    expect(exactWateringIntervalDays({ unit: "days", value: [120] })).toBe(120);
+    expect(exactWateringIntervalDays({ unit: "days", value: [1] })).toBe(1);
+  });
+
+  it("rejects ranges, prose, other units, and out-of-domain values", () => {
+    expect(exactWateringIntervalDays(benchmarkRangeDays)).toBeUndefined();
+    expect(exactWateringIntervalDays(benchmarkProse)).toBeUndefined();
+    expect(exactWateringIntervalDays(benchmarkOtherUnit)).toBeUndefined();
+    expect(exactWateringIntervalDays(benchmarkValueAboveRange)).toBeUndefined();
+    expect(exactWateringIntervalDays(benchmarkValueZero)).toBeUndefined();
+    expect(exactWateringIntervalDays(benchmarkValueNonInteger)).toBeUndefined();
+    expect(exactWateringIntervalDays(benchmarkValueEmpty)).toBeUndefined();
+    expect(exactWateringIntervalDays(null)).toBeUndefined();
+    expect(exactWateringIntervalDays(undefined)).toBeUndefined();
+    expect(exactWateringIntervalDays("days")).toBeUndefined();
+    // The benchmark is advisory: it never invalidates a details response.
+  });
+});
+
+describe("parseCareGuidePage (data-model §3 CareGuideSection)", () => {
+  it("maps declared page one to plain-text sections", () => {
+    const page = parseCareGuidePage(careGuidePageOne, 101);
+    expect(page.currentPage).toBe(1);
+    expect(page.lastPage).toBe(2);
+    expect(page.total).toBe(3);
+    expect(page.sections).toEqual([
+      {
+        id: "9001",
+        type: "watering",
+        description:
+          "Water when the top centimeter of soil feels dry; avoid leaving roots in standing water.",
+      },
+      {
+        id: "9002",
+        type: "sunlight",
+        description:
+          "Give bright, indirect light; shade the specimen from harsh midday rays.",
+      },
+    ]);
+  });
+
+  it("maps declared page two so all pages can be combined", () => {
+    const page = parseCareGuidePage(careGuidePageTwo, 101);
+    expect(page.currentPage).toBe(2);
+    expect(page.lastPage).toBe(2);
+    expect(page.sections).toHaveLength(1);
+    expect(page.sections[0]).toEqual({
+      id: "9003",
+      type: "pruning",
+      description:
+        "Trim spent blooms at the base to encourage a second flush later in the season.",
+    });
+  });
+
+  it("accepts empty guide data as a valid no-guide result", () => {
+    const page = parseCareGuidePage(careGuideEmpty, 101);
+    expect(page.sections).toEqual([]);
+    expect(page.total).toBe(0);
+  });
+
+  it("rejects entries for a different species or with blank required text", () => {
+    expect(() => parseCareGuidePage(careGuideWrongSpeciesItem, 101)).toThrow();
+    expect(() => parseCareGuidePage(careGuideEmptyDescription, 101)).toThrow();
+    expect(() => parseCareGuidePage(careGuideMissingType, 101)).toThrow();
+    expect(() => parseCareGuidePage(careGuideMissingId, 101)).toThrow();
+    expect(() => parseCareGuidePage(careGuideNullData, 101)).toThrow();
+    expect(() => parseCareGuidePage(careGuideMissingPagination, 101)).toThrow();
+  });
+});
+
+describe("normalized botanical matching (data-model §2 / research §R9)", () => {
+  const summaries = (parseSpeciesListPage(speciesListPageOne).results);
+
+  it("normalizes case, diacritics, and whitespace", () => {
+    expect(normalizeBotanical("  Starbloom   Violacea ")).toBe(
+      "starbloom violacea",
+    );
+    expect(normalizeBotanical("Sunlacé cupréa")).toBe("sunlace cuprea");
+    expect(normalizeBotanical("")).toBe("");
+  });
+
+  it("matches exactly one distinct exact botanical candidate", () => {
+    const outcome: BotanicalMatchOutcome = resolveBotanicalMatch(
+      "Starbloom violacea",
+      summaries,
+    );
+    expect(outcome).toEqual({
+      state: "matched",
+      selectedId: 101,
+      matchedBy: "botanical",
+    });
+  });
+
+  it("matches after normalization of the query", () => {
+    expect(resolveBotanicalMatch("  STARBLOOM   violacea ", summaries).state).toBe(
+      "matched",
+    );
+  });
+
+  it("matches the second listed scientific name too", () => {
+    expect(resolveBotanicalMatch("sunlace minor", summaries)).toEqual({
+      state: "matched",
+      selectedId: 103,
+      matchedBy: "botanical",
+    });
+  });
+
+  it("auto-matches when one exact result is accompanied by non-exact ones", () => {
+    const outcome = resolveBotanicalMatch("Starbloom violacea", [
+      summaries[2]!, // Sunlace — non-exact candidate
+      summaries[0]!, // exact match
+    ]);
+    expect(outcome).toEqual({
+      state: "matched",
+      selectedId: 101,
+      matchedBy: "botanical",
+    });
+  });
+
+  it("treats repeated provider listings of one species as a single candidate", () => {
+    const outcome = resolveBotanicalMatch("Starbloom violacea", [
+      summaries[0]!,
+      summaries[0]!,
+    ]);
+    expect(outcome).toEqual({
+      state: "matched",
+      selectedId: 101,
+      matchedBy: "botanical",
+    });
+  });
+
+  it("requires selection when several distinct candidates match exactly", () => {
+    // Two distinct external species both list the same botanical name.
+    const twinListing = {
+      id: 102,
+      commonName: "Silver Starbloom",
+      scientificNames: ["Starbloom violacea"],
+      otherNames: [],
+    };
+    const outcome = resolveBotanicalMatch("Starbloom violacea", [
+      summaries[0]!, // exact match, id 101
+      twinListing, // exact match, id 102
+    ]);
+    expect(outcome.state).toBe("needsSelection");
+    if (outcome.state === "needsSelection") {
+      expect(outcome.candidates.map((c) => c.id)).toEqual([101, 102]);
+    }
+  });
+
+  it("requires selection when only non-exact candidates exist", () => {
+    const outcome = resolveBotanicalMatch("Thornwood ambar", summaries);
+    expect(outcome.state).toBe("needsSelection");
+    if (outcome.state === "needsSelection") {
+      expect(outcome.candidates).toHaveLength(3); // every provider candidate
+      expect(outcome.candidates[0]!.commonName).toBe("Violet Starbloom");
+    }
+  });
+
+  it("reports no match only for an empty candidate set", () => {
+    expect(resolveBotanicalMatch("Thornwood ambar", [])).toEqual({ state: "none" });
+  });
+});
+
+describe("external duplicate detection (data-model §2, research §R9)", () => {
+  const duplicateSummary = {
+    id: 301,
+    commonName: "Amber Thornwood",
+    scientificNames: ["Thornwood ambar"],
+    otherNames: [],
+  };
+
+  it("prefers the retained external species ID over name evidence", () => {
+    const locals: LocalSpeciesIdentity[] = [
+      { id: "bundled-with-same-name", botanicalName: "Thornwood ambar" },
+      {
+        id: "perenual:301",
+        botanicalName: "Something completely different",
+        perenualId: 301,
+      },
+    ];
+    expect(findExternalDuplicate(duplicateSummary, locals)).toBe("perenual:301");
+  });
+
+  it("flags an exact normalized botanical name collision", () => {
+    const locals: LocalSpeciesIdentity[] = [
+      { id: "thornwood-bundled", botanicalName: "Thornwood   ambar" },
+    ];
+    expect(findExternalDuplicate(duplicateSummary, locals)).toBe(
+      "thornwood-bundled",
+    );
+  });
+
+  it("checks every validated scientific name of the external species", () => {
+    const locals: LocalSpeciesIdentity[] = [
+      { id: "sunlace-minor-local", botanicalName: "Sunlace minor" },
+    ];
+    expect(
+      findExternalDuplicate(
+        {
+          id: 402,
+          commonName: "Copper Sunlace",
+          scientificNames: ["Sunlace cuprea", "Sunlace minor"],
+          otherNames: [],
+        },
+        locals,
+      ),
+    ).toBe("sunlace-minor-local");
+  });
+
+  it("reports no duplicate for unrelated species", () => {
+    const locals: LocalSpeciesIdentity[] = [
+      { id: "monstera-bundled", botanicalName: "Monstera deliciosa" },
+      { id: "another-bundled", botanicalName: "Dracaena marginata" },
+    ];
+    expect(findExternalDuplicate(duplicateSummary, locals)).toBeNull();
+    expect(findExternalDuplicate(duplicateSummary, [])).toBeNull();
+  });
+});

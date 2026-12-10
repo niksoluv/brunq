@@ -10,6 +10,7 @@ import {
   settingsRepository,
   speciesRepository,
   type PlantRow,
+  type SpeciesRow,
 } from "../../src/data/repositories";
 
 /** Fresh database per test: close, delete the underlying store, reopen. */
@@ -172,5 +173,248 @@ describe("careInfo cache + species search", () => {
     expect(results[0]!.species.id).toBe("monstera-deliciosa");
     const seeded = seedData.length;
     expect(seeded).toBe(50);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* 003 enrichment records — backward compatibility (data-model §1–§3)   */
+/* ------------------------------------------------------------------ */
+
+describe("003: old rows stay valid without a database migration", () => {
+  it("loads a pre-feature settings row with enrichment disabled and no status", async () => {
+    // A settings row written before enrichment existed: no enrichment keys.
+    await db.settings.put({ id: "settings", notificationsEnabled: true });
+    const settings = await settingsRepository.get();
+    expect(settings.notificationsEnabled).toBe(true);
+    expect(settings.enrichmentEnabled).toBe(false);
+    expect(settings.enrichmentApiKey).toBeUndefined();
+    expect(settings.enrichmentStatus).toBeUndefined();
+    expect(settings.enrichmentStatusAt).toBeUndefined();
+  });
+
+  it("loads a pre-feature settings row in live observe reads too", async () => {
+    await db.settings.put({ id: "settings", notificationsEnabled: false });
+    const settings = await settingsRepository.observe();
+    expect(settings.enrichmentEnabled).toBe(false);
+    expect(settings.enrichmentStatus).toBeUndefined();
+  });
+
+  it("reads pre-feature species rows as bundled with no match record", async () => {
+    await ensureSeeded();
+    const row = await speciesRepository.get("monstera-deliciosa");
+    expect(row).toBeDefined();
+    expect(row!.catalogOrigin === undefined || row!.catalogOrigin === "bundled").toBe(
+      true,
+    );
+    expect(row!.baselineOrigin === undefined || row!.baselineOrigin === "bundled").toBe(
+      true,
+    );
+    expect(row!.perenual).toBeUndefined();
+  });
+
+  it("reads a pre-feature cache row and is source-specific", async () => {
+    // Legacy bundled payload only: no speciesDetails/careGuides/external id.
+    await careInfoRepository.upsert({
+      id: "monstera-deliciosa::bundled",
+      speciesId: "monstera-deliciosa",
+      sourceId: "bundled",
+      sourceName: "brunq bundled catalog",
+      sourceUrl: "app://bundled-catalog",
+      fetchedAt: "2026-12-08T10:00:00.000Z",
+      payload: {
+        light: "Bright, indirect light.",
+        temperature: "18-29 °C",
+        tips: ["Wipe leaves monthly."],
+      },
+    });
+    const bundled = await careInfoRepository.bySpeciesAndSource(
+      "monstera-deliciosa",
+      "bundled",
+    );
+    expect(bundled).toBeDefined();
+    expect(bundled!.externalSpeciesId).toBeUndefined();
+    expect(bundled!.payload.speciesDetails).toBeUndefined();
+    expect(bundled!.payload.careGuides).toBeUndefined();
+    expect(
+      await careInfoRepository.bySpeciesAndSource("monstera-deliciosa", "perenual"),
+    ).toBeUndefined();
+    // Combined live reads still see the row.
+    expect(await careInfoRepository.bySpecies("monstera-deliciosa")).toHaveLength(1);
+  });
+});
+
+describe("003: origin-aware seeding and bundled-only search (data-model §2)", () => {
+  const externalOnly: SpeciesRow = {
+    id: "perenual:301",
+    commonName: "External Starbloom",
+    botanicalName: "Starbloom externica",
+    aliases: [],
+    careBaseline: { wateringIntervalDays: 14 },
+    sourceNote: "Synthetic external catalog entry for tests",
+    catalogOrigin: "perenual",
+    baselineOrigin: "generic",
+    perenual: {
+      state: "matched",
+      selectedId: 301,
+      candidates: [],
+      matchedBy: "external",
+      checkedAt: "2026-12-10T09:00:00.000Z",
+    },
+  };
+
+  it("seeds the bundled catalog even when an external-only row exists first", async () => {
+    await db.species.put(externalOnly); // written before any seeding
+    await ensureSeeded();
+    const all = await speciesRepository.all();
+    expect(all.length).toBe(51); // 50 bundled + the external-only row
+    expect(await speciesRepository.allBundled()).toHaveLength(50);
+    expect((await speciesRepository.get("perenual:301"))!.catalogOrigin).toBe(
+      "perenual",
+    );
+  });
+
+  it("keeps bundled search free of external-only records", async () => {
+    await db.species.put(externalOnly);
+    await ensureSeeded();
+    const results = await speciesRepository.search("starbloom");
+    expect(results).toHaveLength(0); // only the external row matches
+    const bundledResults = await speciesRepository.search("monst");
+    expect(bundledResults.length).toBeGreaterThan(0);
+    expect(
+      bundledResults.every((r) => !r.species.id.startsWith("perenual:")),
+    ).toBe(true);
+  });
+
+  it("never seeds over external rows: seeding stays idempotent", async () => {
+    await ensureSeeded();
+    await db.species.put(externalOnly);
+    await ensureSeeded(); // second seeding on a non-empty bundled catalog
+    expect(await speciesRepository.allBundled()).toHaveLength(50);
+    expect(await speciesRepository.all()).toHaveLength(51);
+  });
+});
+
+describe("003: narrow settings patches (data-model §1)", () => {
+  const enriched = {
+    id: "settings",
+    notificationsEnabled: true,
+    enrichmentApiKey: "sentinel-not-a-real-credential",
+    enrichmentEnabled: true,
+    enrichmentStatus: "connected" as const,
+    enrichmentStatusAt: "2026-12-10T09:00:00.000Z",
+  };
+
+  it("updates one preference and preserves every enrichment field", async () => {
+    await db.settings.put(enriched);
+    await settingsRepository.update({ notificationsEnabled: false });
+    const row = await settingsRepository.get();
+    expect(row.notificationsEnabled).toBe(false);
+    expect(row.enrichmentApiKey).toBe(enriched.enrichmentApiKey);
+    expect(row.enrichmentEnabled).toBe(true);
+    expect(row.enrichmentStatus).toBe("connected");
+    expect(row.enrichmentStatusAt).toBe(enriched.enrichmentStatusAt);
+  });
+
+  it("updates an enrichment field and preserves notification state", async () => {
+    await db.settings.put(enriched);
+    await settingsRepository.update({ enrichmentEnabled: false });
+    const row = await settingsRepository.get();
+    expect(row.notificationsEnabled).toBe(true);
+    expect(row.enrichmentEnabled).toBe(false);
+    expect(row.enrichmentApiKey).toBe(enriched.enrichmentApiKey);
+    expect(row.enrichmentStatus).toBe("connected");
+  });
+
+  it("writes connection outcomes through a narrow patch", async () => {
+    await db.settings.put({
+      id: "settings",
+      notificationsEnabled: false,
+      enrichmentApiKey: "sentinel-not-a-real-credential",
+    });
+    await settingsRepository.update({
+      enrichmentEnabled: true,
+      enrichmentStatus: "quota",
+      enrichmentStatusAt: "2026-12-10T10:30:00.000Z",
+    });
+    const row = await settingsRepository.get();
+    expect(row.enrichmentEnabled).toBe(true);
+    expect(row.enrichmentStatus).toBe("quota");
+    expect(row.enrichmentStatusAt).toBe("2026-12-10T10:30:00.000Z");
+    expect(row.notificationsEnabled).toBe(false);
+  });
+
+  it("creates the settings row with safe defaults when missing", async () => {
+    await db.settings.clear();
+    await settingsRepository.update({ notificationsEnabled: true });
+    const row = await settingsRepository.get();
+    expect(row.notificationsEnabled).toBe(true);
+    expect(row.enrichmentEnabled).toBe(false);
+    expect(await db.settings.count()).toBe(1);
+  });
+});
+
+describe("003: source-specific cache reads with identity checks (data-model §3)", () => {
+  const monstera = "monstera-deliciosa";
+
+  async function seedRows(): Promise<void> {
+    await careInfoRepository.upsert({
+      id: `${monstera}::bundled`,
+      speciesId: monstera,
+      sourceId: "bundled",
+      sourceName: "brunq bundled catalog",
+      sourceUrl: "app://bundled-catalog",
+      fetchedAt: "2026-12-08T10:00:00.000Z",
+      payload: { tips: ["Wipe leaves monthly."] },
+    });
+    await careInfoRepository.upsert({
+      id: `${monstera}::perenual`,
+      speciesId: monstera,
+      sourceId: "perenual",
+      sourceName: "Perenual",
+      sourceUrl: "https://www.perenual.com/",
+      fetchedAt: "2026-12-10T09:00:00.000Z",
+      externalSpeciesId: 101,
+      payload: {
+        tips: [],
+        speciesDetails: {
+          externalId: 101,
+          commonName: "Violet Starbloom",
+          scientificNames: ["Starbloom violacea"],
+        },
+        careGuides: [],
+      },
+    });
+  }
+
+  it("reads bundled and Perenual snapshots independently", async () => {
+    await seedRows();
+    const bundled = await careInfoRepository.bySpeciesAndSource(monstera, "bundled");
+    const perenual = await careInfoRepository.bySpeciesAndSource(
+      monstera,
+      "perenual",
+    );
+    expect(bundled!.sourceId).toBe("bundled");
+    expect(perenual!.sourceId).toBe("perenual");
+    expect(perenual!.payload.speciesDetails!.externalId).toBe(101);
+    expect(perenual!.payload.careGuides).toEqual([]);
+  });
+
+  it("serves a Perenual snapshot only when the identity matches the match", async () => {
+    await seedRows();
+    const row = await careInfoRepository.perenualSnapshot(monstera, 101);
+    expect(row).toBeDefined();
+    expect(row!.externalSpeciesId).toBe(101);
+    expect(await careInfoRepository.perenualSnapshot(monstera, 202)).toBeUndefined();
+  });
+
+  it("deletes only the requested source and keeps the other", async () => {
+    await seedRows();
+    await careInfoRepository.deleteForSource(monstera, "perenual");
+    expect(
+      await careInfoRepository.bySpeciesAndSource(monstera, "perenual"),
+    ).toBeUndefined();
+    expect(
+      await careInfoRepository.bySpeciesAndSource(monstera, "bundled"),
+    ).toBeDefined();
   });
 });

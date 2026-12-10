@@ -30,8 +30,16 @@ export type CatalogMatch = Omit<SpeciesMatch, "species"> & {
 export { db };
 export type {
   ActivityType,
+  CareGuideSection,
+  CareInfoPayload,
   CareInfoRow,
   CareLogRow,
+  EnrichmentStatus,
+  ExternalSpeciesSummary,
+  PerenualMatch,
+  PerenualMatchedBy,
+  PerenualMatchState,
+  PerenualSpeciesDetails,
   PlantActivityRow,
   PlantRow,
   SettingsRow,
@@ -47,19 +55,30 @@ export function newId(): string {
 /* ------------------------------------------------------------------ */
 
 export const speciesRepository = {
+  /** Every catalog row, bundled and external-only (plant-detail lookups). */
   async all(): Promise<SpeciesRow[]> {
     return db.species.toArray();
+  },
+  /** Bundled rows only (data-model.md §2 repository visibility): the "50
+   *  bundled species" expectation and add-plant search never see external
+   *  catalog entries. Missing catalogOrigin means bundled. */
+  async allBundled(): Promise<SpeciesRow[]> {
+    const rows = await db.species.toArray();
+    return rows.filter(isBundledCatalogRow);
   },
   async get(id: string): Promise<SpeciesRow | undefined> {
     return db.species.get(id);
   },
   /** FR-001: ranking per domain contract §7; returns full catalog rows so
-   *  the add-plant flow keeps careBaseline after a search selection. */
+   *  the add-plant flow keeps careBaseline after a search selection.
+   *  Bundled-only (research §R4): external-only rows must not change the
+   *  bundled search results (combined external search arrives separately). */
   async search(query: string): Promise<CatalogMatch[]> {
     const rows = await db.species.toArray();
+    const bundled = rows.filter(isBundledCatalogRow);
     const byId = new Map(rows.map((row) => [row.id, row]));
     return searchSpecies(
-      rows.map((row) => toSpeciesRef(row)),
+      bundled.map((row) => toSpeciesRef(row)),
       query,
     ).map((match) => {
       const full = byId.get(match.species.id);
@@ -69,10 +88,17 @@ export const speciesRepository = {
       return { ...match, species: full };
     });
   },
+  /** Bundled seed emptiness (storage-export contract): counts bundled rows
+   *  only — external-only entries must never suppress first-run seeding. */
   async isEmpty(): Promise<boolean> {
-    return (await db.species.count()) === 0;
+    return (await this.allBundled()).length === 0;
   },
 };
+
+/** data-model.md §2 — missing catalogOrigin means a bundled seed row. */
+function isBundledCatalogRow(row: SpeciesRow): boolean {
+  return row.catalogOrigin === undefined || row.catalogOrigin === "bundled";
+}
 
 /** Storage contract rule 1: first-run seeding, idempotent.
  *  Single-flight promise + bulkPut: React StrictMode (dev) fires the
@@ -189,11 +215,41 @@ export const careLogRepository = {
 /* ------------------------------------------------------------------ */
 
 export const careInfoRepository = {
+  /** Combined live rendering only — never pick a newest row across sources. */
   async bySpecies(speciesId: string): Promise<CareInfoRow[]> {
     return db.careInfo.where("speciesId").equals(speciesId).toArray();
   },
+  /** Source-specific read (storage-export contract): selects bundled and
+   *  Perenual rows independently by their `speciesId::sourceId` key. */
+  async bySpeciesAndSource(
+    speciesId: string,
+    sourceId: CareInfoRow["sourceId"],
+  ): Promise<CareInfoRow | undefined> {
+    return db.careInfo.get(`${speciesId}::${sourceId}`);
+  },
+  /** Identity-checked Perenual read (data-model.md §3): the cached snapshot
+   *  is served only while its externalSpeciesId still equals the species'
+   *  selected Perenual ID — content never shows under a changed match. */
+  async perenualSnapshot(
+    speciesId: string,
+    externalSpeciesId: number,
+  ): Promise<CareInfoRow | undefined> {
+    const row = await db.careInfo.get(`${speciesId}::perenual`);
+    if (row === undefined || row.externalSpeciesId !== externalSpeciesId) {
+      return undefined;
+    }
+    return row;
+  },
   async upsert(row: CareInfoRow): Promise<void> {
     await db.careInfo.put(row);
+  },
+  /** Source-specific delete (storage-export contract): e.g. a changed match
+   *  removes only the prior Perenual row and never the bundled entry. */
+  async deleteForSource(
+    speciesId: string,
+    sourceId: CareInfoRow["sourceId"],
+  ): Promise<void> {
+    await db.careInfo.delete(`${speciesId}::${sourceId}`);
   },
   async clear(): Promise<void> {
     await db.careInfo.clear();
@@ -209,6 +265,9 @@ const SETTINGS_ID = "settings";
 export const DEFAULT_SETTINGS: SettingsRow = {
   id: SETTINGS_ID,
   notificationsEnabled: false,
+  /** data-model.md §1 default — enrichment starts disabled (missing field on
+   *  pre-existing rows also reads as disabled). */
+  enrichmentEnabled: false,
 };
 
 export const settingsRepository = {
@@ -226,6 +285,22 @@ export const settingsRepository = {
   },
   async save(row: SettingsRow): Promise<void> {
     await db.settings.put({ ...row, id: SETTINGS_ID });
+  },
+  /** Narrow enrichment/preference patches (storage-export contract):
+   *  only the patched keys change; every other field — including the saved
+   *  credential and connection status — survives. Reminder toggles must use
+   *  this instead of whole-row saves so they cannot erase enrichment state. */
+  async update(patch: Partial<Omit<SettingsRow, "id">>): Promise<void> {
+    await db.transaction("rw", db.settings, async () => {
+      const existing = await db.settings.get(SETTINGS_ID);
+      const merged: SettingsRow = {
+        ...DEFAULT_SETTINGS,
+        ...(existing ?? {}),
+        ...patch,
+        id: SETTINGS_ID,
+      };
+      await db.settings.put(merged);
+    });
   },
 };
 

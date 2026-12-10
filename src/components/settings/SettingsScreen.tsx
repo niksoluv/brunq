@@ -117,9 +117,6 @@ export function SettingsScreen(props: {
     }
   };
 
-  const hasCredential = settings?.enrichmentApiKey !== undefined;
-  const enrichmentOn = settings?.enrichmentEnabled === true;
-
   // Validate BEFORE any replacement: a failed first connect and a failed
   // replacement both leave the prior credential/enabled state untouched,
   // because the service only writes after a successful validation.
@@ -159,6 +156,45 @@ export function SettingsScreen(props: {
     }
   };
 
+  const hasCredential = settings?.enrichmentApiKey !== undefined;
+  const enrichmentOn = settings?.enrichmentEnabled === true;
+  const blockedStatus = settings?.enrichmentStatus;
+
+  /**
+   * Visible, specific texts for the persisted blocked outcomes
+   * (data-model.md §1 invalid/forbidden/quota); bundled advice and cached
+   * content stay independent of the block (US2).
+   */
+  const blockedText: string | undefined =
+    blockedStatus === "invalid"
+      ? "Perenual reports the credential is invalid — reconnect to restore enrichment."
+      : blockedStatus === "forbidden"
+        ? "Perenual denied access — the plan may not include this content. Check your plan, then reconnect."
+        : blockedStatus === "quota"
+          ? "The Perenual quota is used up — reconnect to try again after the quota resets."
+          : undefined;
+
+  /**
+   * Explicit reconnect (US2): clears the block by validating again. An empty
+   * input re-validates the SAVED credential; typed input is a replacement
+   * (validate-before-save rules still apply).
+   */
+  const onReconnect = async (): Promise<void> => {
+    if (validating) return;
+    setEnrichError(null);
+    setValidating(true);
+    try {
+      const target =
+        credential.length > 0 ? credential : (settings?.enrichmentApiKey ?? "");
+      await perenual.connectPerenual(target);
+      setCredential("");
+    } catch (error: unknown) {
+      setEnrichError(safeEnrichmentMessage(error));
+    } finally {
+      setValidating(false);
+    }
+  };
+
   return (
     <>
       <Typography variant="screenTitle">Settings</Typography>
@@ -189,6 +225,8 @@ export function SettingsScreen(props: {
       <Card>
         {validating ? (
           <Typography>Validating credential…</Typography>
+        ) : blockedText !== undefined ? (
+          <Typography>{blockedText}</Typography>
         ) : enrichmentOn ? (
           <Typography>Perenual connected — enrichment is on.</Typography>
         ) : hasCredential ? (
@@ -224,6 +262,17 @@ export function SettingsScreen(props: {
             >
               Connect Perenual
             </Button>
+            {blockedText !== undefined ? (
+              <Button
+                variant="primary"
+                disabled={validating}
+                onClick={() => {
+                  void onReconnect();
+                }}
+              >
+                Reconnect
+              </Button>
+            ) : null}
             {enrichmentOn ? (
               <Button
                 disabled={validating}

@@ -337,3 +337,78 @@ describe("SettingsScreen credential controls (003 T016)", () => {
     expect(saved.enrichmentStatusAt).toBe("2026-12-10T08:00:00.000Z");
   });
 });
+
+/* ------------------------------------------------------------------ */
+/* 003 US2 (T026) — persisted blocks, specific states, Reconnect control */
+/* ------------------------------------------------------------------ */
+
+const BLOCKED_SETTINGS = {
+  id: "settings" as const,
+  notificationsEnabled: false,
+  enrichmentApiKey: SENTINEL_CREDENTIAL,
+  enrichmentEnabled: true,
+  enrichmentStatus: "invalid" as const,
+  enrichmentStatusAt: "2026-12-11T08:00:00.000Z",
+};
+
+describe("SettingsScreen blocked connection states (003 US2)", () => {
+  beforeEach(async () => {
+    await freshDb();
+  });
+
+  it("shows a visible, specific blocked state and offers Reconnect", async () => {
+    await db.settings.put({ ...BLOCKED_SETTINGS });
+    render(<SettingsScreen enrichment={ioFreeService()} />);
+
+    expect(await screen.findByText(/credential is invalid/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Reconnect/i })).not.toBeNull();
+    // The saved key is never rendered, also while blocked.
+    expect(document.body.textContent).not.toContain(SENTINEL_CREDENTIAL);
+  });
+
+  it("renders a quota block with its specific text", async () => {
+    await db.settings.put({ ...BLOCKED_SETTINGS, enrichmentStatus: "quota" });
+    render(<SettingsScreen enrichment={ioFreeService()} />);
+    expect(await screen.findByText(/quota is used up/i)).toBeInTheDocument();
+  });
+
+  it("renders a plan-restriction block with its specific text", async () => {
+    await db.settings.put({ ...BLOCKED_SETTINGS, enrichmentStatus: "forbidden" });
+    render(<SettingsScreen enrichment={ioFreeService()} />);
+    expect(await screen.findByText(/denied access/i)).toBeInTheDocument();
+  });
+
+  it("reconnect clears the block when the credential validates", async () => {
+    await db.settings.put({ ...BLOCKED_SETTINGS });
+    const { service, calls } = harness();
+    render(<SettingsScreen enrichment={service} />);
+    const user = userEvent.setup();
+
+    // Empty input: the reconnect re-validates the SAVED credential.
+    await user.click(await screen.findByRole("button", { name: /Reconnect/i }));
+    await screen.findByText(/Perenual connected/i);
+
+    const saved = await settingsRepository.get();
+    expect(saved.enrichmentStatus).toBe("connected");
+    expect(saved.enrichmentApiKey).toBe(SENTINEL_CREDENTIAL);
+    expect(saved.enrichmentEnabled).toBe(true);
+    expect(calls).toHaveLength(1); // one revalidation, before any write
+  });
+
+  it("a failed reconnect keeps the block intact and reports a safe failure", async () => {
+    await db.settings.put({ ...BLOCKED_SETTINGS });
+    const h = harness();
+    h.behaveAs = "unacceptable";
+    render(<SettingsScreen enrichment={h.service} />);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: /Reconnect/i }));
+    await screen.findByText(/rejected this credential/i);
+
+    const saved = await settingsRepository.get();
+    expect(saved.enrichmentStatus).toBe("invalid"); // block untouched by the gate
+    expect(saved.enrichmentApiKey).toBe(SENTINEL_CREDENTIAL);
+    expect(saved.enrichmentEnabled).toBe(true);
+    expect(document.body.textContent).not.toContain(SENTINEL_CREDENTIAL);
+  });
+});

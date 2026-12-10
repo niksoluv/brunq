@@ -19,6 +19,7 @@ import {
   settingsRepository,
   speciesRepository,
   type CareInfoRow,
+  type EnrichmentStatus,
   type PerenualMatch,
   type SpeciesRow,
 } from "../data/repositories";
@@ -159,11 +160,13 @@ export interface EnrichmentDiagnosticEvent {
 export type EnrichmentDiagnostics = (event: EnrichmentDiagnosticEvent) => void;
 
 /** Service-level request gates: NO provider I/O happened for these codes. */
-export type EnrichmentGateCode = "disabled" | "unconfigured" | "offline";
+export type EnrichmentGateCode = "disabled" | "unconfigured" | "blocked" | "offline";
 
 const GATE_MESSAGES: Record<EnrichmentGateCode, string> = {
   disabled: "Enrichment is off — turn it on in Settings to load Perenual content.",
   unconfigured: "Add your Perenual credential in Settings before using enrichment.",
+  blocked:
+    "External access is blocked — reconnect in Settings or try again to restore it.",
   offline: "The device is offline — cached Perenual content stays available.",
 };
 
@@ -238,6 +241,16 @@ export interface EnrichmentService {
    * retrieval commits exactly one snapshot put (never touching plants).
    */
   ensurePerenualSnapshot(localSpeciesId: string): Promise<CareInfoRow | null>;
+  /**
+   * Explicit content-only refresh (US2/T028, contract §Cache-first snapshot
+   * sequence step 5): bypasses the cache, clears a persisted block BEFORE
+   * attempting, validates details+all-guide pages, then commits ONE atomic
+   * replacement — or, on ANY failure, throws the sanitized error while the
+   * previous snapshot and its original attribution survive untouched. Match
+   * retry is a separate explicit action (resolvePerenualMatch); no plant is
+   * ever updated and no automatic retry happens.
+   */
+  refreshPerenualSnapshot(localSpeciesId: string): Promise<CareInfoRow>;
 }
 
 export interface EnrichmentServiceDeps {
@@ -323,8 +336,10 @@ export function createEnrichmentService(deps: EnrichmentServiceDeps): Enrichment
   }
 
   /**
-   * FR-004 — no provider request while enrichment is disabled, keyless, or
+   * FR-004 / US2 — no provider request while enrichment is disabled,
+   * keyless, blocked by a persisted invalid/forbidden/quota outcome, or
    * known offline. A gate rejection performs NO I/O and emits no event.
+   * CACHE READS ARE NEVER GATED (they never reach this function).
    */
   async function requireConnection(): Promise<void> {
     const settings = await settingsRepository.get();
@@ -335,8 +350,50 @@ export function createEnrichmentService(deps: EnrichmentServiceDeps): Enrichment
     if (typeof credential !== "string" || credential.length === 0) {
       throw new EnrichmentGateError("unconfigured");
     }
+    if (
+      settings.enrichmentStatus === "invalid" ||
+      settings.enrichmentStatus === "forbidden" ||
+      settings.enrichmentStatus === "quota"
+    ) {
+      throw new EnrichmentGateError("blocked");
+    }
     if (!online()) {
       throw new EnrichmentGateError("offline");
+    }
+  }
+
+  /**
+   * US2 persistent global blocks (data-model.md §1): invalid, forbidden, and
+   * quota adapter outcomes persist the latest blocking outcome with its
+   * timestamp; every other failure code (timeout, network, service,
+   * invalidResponse, …) never blocks and needs no reconnect. The write is
+   * part of the same underlying operation — the single terminal event for
+   * the operation stays the one provider-failure event.
+   */
+  async function persistBlock(error: unknown): Promise<void> {
+    if (!(error instanceof PerenualError)) return;
+    const status: EnrichmentStatus | undefined =
+      error.code === "invalidCredential"
+        ? "invalid"
+        : error.code === "forbidden"
+          ? "forbidden"
+          : error.code === "quota"
+            ? "quota"
+            : undefined;
+    if (status === undefined) return;
+    try {
+      await settingsRepository.update({
+        enrichmentStatus: status,
+        enrichmentStatusAt: now(),
+      });
+    } catch (blockWriteError: unknown) {
+      // Best-effort block persistence: the original provider failure is the
+      // surfaced outcome; a failed block write never hides it (constitution V
+      // observable failures — fixed-safe label, no dynamic values).
+      void blockWriteError;
+      console.warn(
+        "[enrichment] enrichment-block persistence failed; the visible outcome is unaffected",
+      );
     }
   }
 
@@ -352,6 +409,7 @@ export function createEnrichmentService(deps: EnrichmentServiceDeps): Enrichment
       );
       results = page.results;
     } catch (error: unknown) {
+      await persistBlock(error);
       emitProviderFailure("match", species.id, error);
       throw error;
     }
@@ -392,11 +450,14 @@ export function createEnrichmentService(deps: EnrichmentServiceDeps): Enrichment
    * One logical provider retrieval for a confirmed identity: details first,
    * then every declared guide page, both validated by the adapter, then
    * exactly ONE atomic cache put (data-model.md §3 Cache consistency). Empty
-   * guides are a valid snapshot; a failure writes nothing.
+   * guides are a valid snapshot; a failure writes nothing (last good
+   * snapshot and its original attribution always survive). `operation`
+   * labels the terminal event: cache-first ensure vs explicit refresh.
    */
   async function retrieveSnapshot(
     species: SpeciesRow,
     externalId: number,
+    operation: "ensureSnapshot" | "refreshSnapshot",
   ): Promise<CareInfoRow> {
     await requireConnection();
     const settings = await settingsRepository.get();
@@ -429,17 +490,18 @@ export function createEnrichmentService(deps: EnrichmentServiceDeps): Enrichment
       if (confirmedId === externalId) {
         await careInfoRepository.upsert(row);
       }
-      emit("ensureSnapshot", "success", {
+      emit(operation, "success", {
         localSpeciesId: species.id,
         externalSpeciesId: externalId,
         nextAction: "none",
       });
       return row;
     } catch (error: unknown) {
+      await persistBlock(error);
       if (error instanceof PerenualError) {
-        emitProviderFailure("ensureSnapshot", species.id, error, externalId);
+        emitProviderFailure(operation, species.id, error, externalId);
       } else {
-        emit("ensureSnapshot", "failure", {
+        emit(operation, "failure", {
           localSpeciesId: species.id,
           externalSpeciesId: externalId,
           code: "storage",
@@ -458,7 +520,7 @@ export function createEnrichmentService(deps: EnrichmentServiceDeps): Enrichment
     const cached = await careInfoRepository.perenualSnapshot(species.id, externalId);
     if (cached !== undefined) return cached;
     return singleFlight(`snapshot:${species.id}`, () =>
-      retrieveSnapshot(species, externalId),
+      retrieveSnapshot(species, externalId, "ensureSnapshot"),
     );
   }
 
@@ -614,6 +676,69 @@ export function createEnrichmentService(deps: EnrichmentServiceDeps): Enrichment
         return null;
       }
       return ensureSnapshotFor(species, match.selectedId);
+    },
+
+    async refreshPerenualSnapshot(localSpeciesId: string): Promise<CareInfoRow> {
+      const species = await loadSpecies(localSpeciesId);
+      const persistedMatch = species.perenual;
+      const externalId =
+        persistedMatch?.state === "matched"
+          ? persistedMatch.selectedId
+          : undefined;
+      if (typeof externalId !== "number") {
+        throw new Error(
+          "This plant has no confirmed Perenual match to refresh.",
+        );
+      }
+      // An explicit refresh/retry clears a persisted block BEFORE attempting
+      // again (data-model.md §1). This persistent mutation shares the
+      // refresh's single terminal event; a failed clear simply leaves the
+      // gate to report "blocked".
+      const before = await settingsRepository.get();
+      const wasBlocked =
+        before.enrichmentStatus === "invalid" ||
+        before.enrichmentStatus === "forbidden" ||
+        before.enrichmentStatus === "quota";
+      if (wasBlocked) {
+        try {
+          await settingsRepository.update({
+            enrichmentStatus: undefined,
+            enrichmentStatusAt: undefined,
+          });
+        } catch (clearError: unknown) {
+          // Best-effort: the gate below reports whatever remains. The visible
+          // outcome of the explicit action is never silently lost (fixed-safe
+          // label, no dynamic values).
+          void clearError;
+          console.warn(
+            "[enrichment] reconnection write failed; blocking continues",
+          );
+        }
+      }
+      // Content-only, cache-bypassing retrieval under the shared
+      // `snapshot:<id>` single-flight key (concurrent ensure/refresh callers
+      // share one retrieval and its one terminal event).
+      const row = await singleFlight(`snapshot:${localSpeciesId}`, () =>
+        retrieveSnapshot(species, externalId, "refreshSnapshot"),
+      );
+      if (wasBlocked) {
+        // A successful refresh after a cleared block IS the latest
+        // connection outcome (data-model.md §1).
+        try {
+          await settingsRepository.update({
+            enrichmentStatus: "connected",
+            enrichmentStatusAt: now(),
+          });
+        } catch (reconnectError: unknown) {
+          // The content is cached; the status text is cosmetic (fixed-safe
+          // label, no dynamic values).
+          void reconnectError;
+          console.warn(
+            "[enrichment] connected-status write failed; the refreshed content is cached",
+          );
+        }
+      }
+      return row;
     },
   };
 }

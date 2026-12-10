@@ -18,6 +18,17 @@ export function SpeciesMatchPicker(props: {
   /** Disables the radios while the selection is being saved. */
   busy?: boolean;
 }): React.ReactElement {
+  if (props.candidates.length === 0) {
+    // Empty-candidates guard: a persisted needsSelection record must never
+    // render an empty radio group — the match retry stays the way forward.
+    return (
+      <div role="group" aria-label="Possible Perenual matches">
+        <Typography variant="muted">
+          No Perenual candidates remain — try matching again.
+        </Typography>
+      </div>
+    );
+  }
   return (
     <div role="group" aria-label="Possible Perenual matches">
       <Typography variant="groupHeading">Possible Perenual matches</Typography>

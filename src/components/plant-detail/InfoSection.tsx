@@ -160,7 +160,12 @@ export function InfoSection(props: {
   const [bundledProblem, setBundledProblem] = useState<string | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [matchBusy, setMatchBusy] = useState(false);
+  const [refreshBusy, setRefreshBusy] = useState(false);
   const attempted = useRef<Set<string>>(new Set());
+
+  /** A corrupt persisted record ("matched" without a usable id) is terminal. */
+  const matchBroken =
+    match?.state === "matched" && typeof match.selectedId !== "number";
 
   // Initial retrieval runs OUTSIDE the live query (a write may never run
   // inside one). Attempted keys keep failed retrievals terminal — views
@@ -234,27 +239,72 @@ export function InfoSection(props: {
       .finally(() => setSelecting(false));
   };
 
-  const retryButton =
-    match?.state === "none" || match?.state === "needsSelection" || externalProblem !== null
-      ? (
-          <Stack gap={0.5}>
-            <button
-              type="button"
-              aria-label="Try matching again"
-              disabled={matchBusy || selecting}
-              onClick={retryMatch}
-            >
-              Try matching again
-            </button>
-            {matchBusy ? (
-              <Typography variant="muted">Checking Perenual again…</Typography>
-            ) : null}
-          </Stack>
-        )
-      : null;
+  /** Content-only refresh for a confirmed identity (US2): bypasses the
+   *  cache, clears a block, and atomically replaces or leaves last good. */
+  const refreshContent = (): void => {
+    if (useInfoFor === null || refreshBusy) return;
+    setRefreshBusy(true);
+    void perenual
+      .refreshPerenualSnapshot(useInfoFor)
+      .then(() => setExternalProblem(null))
+      .catch((error: unknown) => setExternalProblem(safeExternalProblem(error)))
+      .finally(() => setRefreshBusy(false));
+  };
+
+  /**
+   * Explicit retry, dispatched by state: a confirmed identity retries the
+   * CONTENT ONLY (no botanical re-lookup — US2); unresolved/matching states
+   * retry the match itself (match retry stays separate per contract).
+   */
+  const tryAgain = (): void => {
+    if (
+      match === undefined ||
+      match.state === "none" ||
+      match.state === "needsSelection"
+    ) {
+      retryMatch();
+      return;
+    }
+    refreshContent();
+  };
+
+  const actionButton = (
+    label: string,
+    onClick: () => void,
+    busy: boolean,
+    busyText: string,
+  ): React.ReactElement => (
+    <Stack gap={0.5}>
+      <button type="button" aria-label={label} disabled={busy || selecting} onClick={onClick}>
+        {label}
+      </button>
+      {busy ? <Typography variant="muted">{busyText}</Typography> : null}
+    </Stack>
+  );
+
+  const matchRetryButton = actionButton(
+    "Try matching again",
+    retryMatch,
+    matchBusy,
+    "Checking Perenual again…",
+  );
 
   let perenualState: React.ReactElement;
-  if (match?.state === "needsSelection") {
+  if (matchBroken) {
+    // Defensive terminal state for a corrupt persisted record ("matched"
+    // without a usable selectedId): specific message + match retry.
+    perenualState = (
+      <Stack gap={1}>
+        <Card>
+          <Typography>
+            The stored Perenual match is unusable on this device — try
+            matching again or check Settings.
+          </Typography>
+        </Card>
+        {matchRetryButton}
+      </Stack>
+    );
+  } else if (match?.state === "needsSelection") {
     // Ambiguity: candidates from the persisted record only; no content is
     // requested until a candidate is picked (FR-006).
     perenualState = (
@@ -265,7 +315,7 @@ export function InfoSection(props: {
           busy={selecting}
           onSelect={pickCandidate}
         />
-        {retryButton}
+        {matchRetryButton}
       </Stack>
     );
   } else if (match?.state === "none") {
@@ -277,34 +327,54 @@ export function InfoSection(props: {
             below still applies.
           </Typography>
         </Card>
-        {retryButton}
+        {matchRetryButton}
       </Stack>
     );
   } else if (snapshot !== null && snapshot !== undefined) {
-    // Cached content: readable offline/while disabled, original timestamp.
-    perenualState = <SnapshotCard snapshot={snapshot} />;
+    // Cached content: readable offline/while disabled/blocked, original
+    // timestamp, with an explicit content-only Refresh control (US2).
+    perenualState = (
+      <Stack gap={1}>
+        {externalProblem !== null ? (
+          <Banner kind="warning">{externalProblem}</Banner>
+        ) : null}
+        <SnapshotCard snapshot={snapshot} />
+        {actionButton(
+          "Refresh content",
+          refreshContent,
+          refreshBusy,
+          "Refreshing Perenual content…",
+        )}
+      </Stack>
+    );
   } else if (!enrichmentOn) {
     perenualState = (
       <Typography variant="muted">Perenual enrichment is off.</Typography>
     );
-  } else if (match?.state === "matched" || selectedId !== null) {
-    perenualState = snapshot === undefined || snapshot === null
-      ? externalProblem !== null
-        ? (
-            <Stack gap={1}>
-              <Banner kind="warning">{externalProblem}</Banner>
-              {retryButton}
-            </Stack>
-          )
-        : <Typography variant="muted">Loading Perenual details…</Typography>
-      : <SnapshotCard snapshot={snapshot} />;
+  } else if (selectedId !== null) {
+    perenualState =
+      snapshot === undefined || snapshot === null
+        ? externalProblem !== null
+          ? (
+              <Stack gap={1}>
+                <Banner kind="warning">{externalProblem}</Banner>
+                {actionButton(
+                  "Try again",
+                  tryAgain,
+                  refreshBusy,
+                  "Refreshing Perenual content…",
+                )}
+              </Stack>
+            )
+          : <Typography variant="muted">Loading Perenual details…</Typography>
+        : <SnapshotCard snapshot={snapshot} />;
   } else if (externalProblem !== null) {
     // Unresolved match with a terminal failure (gate or provider): visible,
-    // specific, bundled advice unaffected, and an explicit retry.
+    // specific, bundled advice unaffected, and an explicit MATCH retry.
     perenualState = (
       <Stack gap={1}>
         <Banner kind="warning">{externalProblem}</Banner>
-        {retryButton}
+        {matchRetryButton}
       </Stack>
     );
   } else {

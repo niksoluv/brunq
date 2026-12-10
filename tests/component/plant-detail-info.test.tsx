@@ -536,3 +536,302 @@ describe("InfoSection Perenual enrichment (003 US1)", () => {
     expect(service.ensurePerenualSnapshot).not.toHaveBeenCalled();
   });
 });
+
+/* ------------------------------------------------------------------ */
+/* 003 US2 (T026) — offline/blocked/terminal states, Refresh/Retry,     */
+/* last-good timestamps, content-only retry, sanitized diagnostics      */
+/* ------------------------------------------------------------------ */
+
+describe("InfoSection US2 resilience (003 T026)", () => {
+  beforeEach(async () => {
+    await ensureSeeded();
+    await db.careInfo.clear();
+    await db.plants.clear();
+    await db.settings.clear();
+  });
+
+  it("a never-cached plant reaches a terminal offline state without a request", async () => {
+    await seedMatchRecord({
+      state: "matched",
+      selectedId: 901,
+      candidates: [],
+      matchedBy: "botanical",
+      checkedAt: "2026-12-10T08:30:00.000Z",
+    });
+    await seedEnabledEnrichment();
+    const { calls } = fixtureProvider(() => ok({}, 500));
+    const events: string[] = [];
+    const service = createEnrichmentService({
+      client: createPerenualClient({
+        fetch: () => {
+          throw new Error("this test must not touch the provider");
+        },
+      }),
+      online: () => false,
+      diagnostics: (event) => {
+        events.push(event.operation + ":" + event.outcome);
+      },
+    });
+    const plant = await addPlant(true);
+    render(<DetailHarness plantId={plant.id} enrichment={service} />);
+
+    // Terminal gate state, not an indefinite loading spinner (FR-012).
+    expect(
+      await screen.findByText(/The device is offline — cached Perenual content stays available\./),
+    ).toBeInTheDocument();
+    // Bundled advice remains fully usable beside the failure.
+    expect(await screen.findByText(/Bright, indirect light/)).toBeInTheDocument();
+    expect(calls).toHaveLength(0); // no provider I/O while offline
+    expect(events).toHaveLength(0); // gate rejections emit no event
+  });
+
+  it("a blocked view explains itself, requests nothing, and Try again re-arms content", async () => {
+    await seedMatchRecord({
+      state: "matched",
+      selectedId: 901,
+      candidates: [],
+      matchedBy: "botanical",
+      checkedAt: "2026-12-10T08:30:00.000Z",
+    });
+    await seedEnabledEnrichment();
+    await settingsRepository.update({
+      enrichmentStatus: "invalid",
+      enrichmentStatusAt: "2026-12-11T08:00:00.000Z",
+    });
+    const { service, calls } = fixtureProvider((url) => {
+      if (url.pathname.includes("species/details")) {
+        return ok(detailsBody(Number(url.pathname.split("/").pop())));
+      }
+      if (url.pathname.includes("care-guide-list")) {
+        return ok(
+          guideBody(Number(url.searchParams.get("species_id")), [
+            {
+              id: 7200,
+              type: "watering",
+              description: "Reconnected watering guidance.",
+            },
+          ]),
+        );
+      }
+      return undefined;
+    });
+    const plant = await addPlant(true);
+    render(<DetailHarness plantId={plant.id} enrichment={service} />);
+
+    expect(
+      await screen.findByText(/External access is blocked/i),
+    ).toBeInTheDocument();
+    // Blocked automatic reads perform no provider request at all.
+    expect(calls).toHaveLength(0);
+
+    // An explicit retry clears the block before attempting again.
+    await userEvent.setup().click(screen.getByText("Try again"));
+    expect(await screen.findByText(/Reconnected watering guidance\./)).toBeInTheDocument();
+    // The block was cleared by the explicit action; content came back.
+    expect((await settingsRepository.get()).enrichmentStatus).toBe("connected");
+    expect(calls.filter((call) => call.includes("species/details"))).toHaveLength(1);
+  });
+
+  it("refreshing offline shows a visible offline outcome and keeps the cached content with its timestamp", async () => {
+    await seedMatchRecord({
+      state: "matched",
+      selectedId: 901,
+      candidates: [],
+      matchedBy: "botanical",
+      checkedAt: "2026-12-10T08:30:00.000Z",
+    });
+    const cached = await careInfoRepository.upsert(
+      perenualRowFixture({
+        fetchedAt: "2026-12-10T09:00:00.000Z",
+        careGuides: [
+          { id: "7100", type: "watering", description: "Cached watering guidance." },
+        ],
+      }),
+    );
+    void cached;
+    await seedEnabledEnrichment();
+    const { calls } = fixtureProvider(() => ok({}, 500));
+    const service = createEnrichmentService({
+      client: createPerenualClient({
+        fetch: () => {
+          throw new Error("this test must not touch the provider");
+        },
+      }),
+      online: () => false,
+      diagnostics: () => undefined,
+    });
+    const plant = await addPlant(true);
+    render(<DetailHarness plantId={plant.id} enrichment={service} />);
+
+    expect(await screen.findByText(/Cached watering guidance\./)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByText("Refresh content"));
+    // Visible offline outcome; no provider I/O; the last good snapshot is
+    // unchanged with its original retrieval timestamp (FR-008/FR-011).
+    await screen.findByText(/The device is offline — cached Perenual content stays available\./);
+    expect(screen.getByText(/Cached watering guidance\./)).toBeInTheDocument();
+    expect(screen.getByText(/2026-12-10T09:00:00\.000Z/)).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("a failed refresh keeps the last good content and its original timestamp", async () => {    await seedMatchRecord({
+      state: "matched",
+      selectedId: 901,
+      candidates: [],
+      matchedBy: "botanical",
+      checkedAt: "2026-12-10T08:30:00.000Z",
+    });
+    await careInfoRepository.upsert(
+      perenualRowFixture({
+        fetchedAt: "2026-12-10T09:00:00.000Z",
+        careGuides: [
+          { id: "7100", type: "watering", description: "Cached watering guidance." },
+        ],
+      }),
+    );
+    await seedEnabledEnrichment();
+    const service = stubService({
+      refreshPerenualSnapshot: vi.fn(async () => {
+        throw new PerenualError("service", "getSpeciesDetails", 500);
+      }),
+    });
+    const plant = await addPlant(true);
+    render(<DetailHarness plantId={plant.id} enrichment={service} />);
+
+    expect(await screen.findByText(/Cached watering guidance\./)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByText("Refresh content"));
+    // Specific safe failure visible; nothing about the provider internals.
+    expect(await screen.findByText(/Perenual has a service problem/i)).toBeInTheDocument();
+    // The last good snapshot is untouched, with its ORIGINAL timestamp (FR-011).
+    expect(screen.getByText(/Cached watering guidance\./)).toBeInTheDocument();
+    expect(screen.getByText(/2026-12-10T09:00:00\.000Z/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("500");
+    expect(service.refreshPerenualSnapshot).toHaveBeenCalledWith(MONSTERA_ID);
+  });
+
+  it("an explicit refresh on cached content updates content and retrieval time", async () => {
+    await seedMatchRecord({
+      state: "matched",
+      selectedId: 901,
+      candidates: [],
+      matchedBy: "botanical",
+      checkedAt: "2026-12-10T08:30:00.000Z",
+    });
+    await careInfoRepository.upsert(
+      perenualRowFixture({
+        fetchedAt: "2026-12-10T09:00:00.000Z",
+        careGuides: [
+          { id: "7100", type: "watering", description: "Cached watering guidance." },
+        ],
+      }),
+    );
+    await seedEnabledEnrichment();
+    const { service } = fixtureProvider((url) => {
+      if (url.pathname.includes("species/details")) {
+        return ok(detailsBody(Number(url.pathname.split("/").pop())));
+      }
+      if (url.pathname.includes("care-guide-list")) {
+        return ok(
+          guideBody(Number(url.searchParams.get("species_id")), [
+            {
+              id: 7201,
+              type: "watering",
+              description: "Refreshed watering guidance.",
+            },
+          ]),
+        );
+      }
+      return undefined;
+    });
+    const plant = await addPlant(true);
+    render(<DetailHarness plantId={plant.id} enrichment={service} />);
+
+    expect(await screen.findByText(/Cached watering guidance\./)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByText("Refresh content"));
+    expect(await screen.findByText(/Refreshed watering guidance\./)).toBeInTheDocument();
+    // The cached no-longer-current guide text is gone after the atomic swap.
+    expect(screen.queryByText(/Cached watering guidance\./)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Fetched:/i).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("loading always resolves to a terminal state, never wedges", async () => {
+    await seedMatchRecord({
+      state: "matched",
+      selectedId: 901,
+      candidates: [],
+      matchedBy: "botanical",
+      checkedAt: "2026-12-10T08:30:00.000Z",
+    });
+    await seedEnabledEnrichment();
+    const errors: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...parts: unknown[]) => {
+      errors.push(parts.map((part) => String(part)).join(" "));
+    });
+    const service = stubService({
+      ensurePerenualSnapshot: vi.fn(async () => {
+        throw new Error("internal storage blew up with sentinel-not-a-real-credential");
+      }),
+    });
+    const plant = await addPlant(true);
+    render(<DetailHarness plantId={plant.id} enrichment={service} />);
+
+    expect(
+      await screen.findByText(/Perenual content could not be loaded right now\./),
+    ).toBeInTheDocument();
+    // No raw error text reaches the console or the screen (FR-003/FR-012).
+    expect(errors.join("\n")).not.toContain("sentinel");
+    expect(errors.join("\n")).not.toContain("blew up");
+    expect(document.body.textContent).not.toContain("blew up");
+    // A visible explicit re-arm action is offered.
+    expect(screen.getByText("Try again")).toBeInTheDocument();
+  });
+
+  it("a snapshot-failure retry refreshes content only, without a botanical re-lookup", async () => {
+    await seedMatchRecord({
+      state: "matched",
+      selectedId: 901,
+      candidates: [],
+      matchedBy: "botanical",
+      checkedAt: "2026-12-10T08:30:00.000Z",
+    });
+    await seedEnabledEnrichment();
+    const service = stubService({
+      ensurePerenualSnapshot: vi.fn(async () => {
+        throw new PerenualError("service", "getSpeciesDetails", 500);
+      }),
+      refreshPerenualSnapshot: vi.fn(async () => perenualRowFixture({ careGuides: [] })),
+    });
+    const plant = await addPlant(true);
+    render(<DetailHarness plantId={plant.id} enrichment={service} />);
+
+    expect(await screen.findByText(/Perenual has a service problem/i)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByText("Try again"));
+    await waitFor(() => {
+      expect(service.refreshPerenualSnapshot).toHaveBeenCalledWith(MONSTERA_ID);
+    });
+    // Punt-forward item 1: the retry must NOT repeat the botanical lookup.
+    expect(service.resolvePerenualMatch).not.toHaveBeenCalled();
+  });
+
+  it("a corrupt persisted match renders a specific terminal state instead of loading forever", async () => {
+    await db.species.update(MONSTERA_ID, {
+      perenual: {
+        state: "matched",
+        selectedId: undefined as unknown as number,
+        candidates: [],
+        matchedBy: "botanical",
+        checkedAt: "2026-12-10T08:30:00.000Z",
+      },
+    });
+    await seedEnabledEnrichment();
+    const service = stubService();
+    const plant = await addPlant(true);
+    render(<DetailHarness plantId={plant.id} enrichment={service} />);
+
+    expect(
+      await screen.findByText(/stored Perenual match is unusable/i),
+    ).toBeInTheDocument();
+    expect(service.ensurePerenualSnapshot).not.toHaveBeenCalled();
+    // The match (NOT content) retry is the offered repair.
+    expect(screen.getByText("Try matching again")).toBeInTheDocument();
+  });
+});

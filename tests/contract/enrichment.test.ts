@@ -22,6 +22,7 @@ import {
 } from "../../src/services/enrichment";
 import {
   createPerenualClient,
+  PERENUAL_ORIGIN,
   PerenualError,
   type PerenualFetch,
 } from "../../src/services/perenual";
@@ -995,6 +996,493 @@ describe("003 US1 schedule immutability and match-change invalidation", () => {
     expect(bundled!.payload.tips).toEqual(["Bundled tip survives."]);
     // Plants are never touched by a match change.
     expect(await plantsRepository.list()).toHaveLength(0);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* 003 US2 (T025) — ungated cache reads + persistent blocks + failures  */
+/* ------------------------------------------------------------------ */
+
+describe("003 US2 cache reads stay ungated (disabled, keyless, offline, blocked)", () => {
+  it("a keyless configuration still serves cached content with no request or event", async () => {
+    await seedConfirmedMatch(EXTERNAL_ID);
+    const cached = await cachedPerenualRow();
+    await settingsRepository.update({ enrichmentEnabled: true });
+    const { fetch, calls } = providerStub(() => ok(fixtures.careGuideEmpty));
+    const events: EnrichmentDiagnosticEvent[] = [];
+    const keylessService = createEnrichmentService({
+      client: createPerenualClient({ fetch }),
+      online: () => true,
+      diagnostics: (event) => events.push(event),
+    });
+    const row = await keylessService.ensurePerenualSnapshot(MONSTERA_ID);
+    expect(row).toEqual(cached);
+    expect(calls).toHaveLength(0);
+    expect(events).toHaveLength(0);
+  });
+
+  it("a persisted quota block stops automatic requests but never hides the cache", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    await seedConfirmedMatch(EXTERNAL_ID);
+    const cached = await cachedPerenualRow();
+    await settingsRepository.update({
+      enrichmentStatus: "quota",
+      enrichmentStatusAt: "2026-12-11T08:00:00.000Z",
+    });
+    const { fetch, calls } = providerStub(() => ok(fixtures.careGuideEmpty));
+    const events: EnrichmentDiagnosticEvent[] = [];
+    const service = createEnrichmentService({
+      client: createPerenualClient({ fetch }),
+      online: () => true,
+      diagnostics: (event) => events.push(event),
+    });
+    // With a cache: ungated read, zero I/O, zero events.
+    expect(await service.ensurePerenualSnapshot(MONSTERA_ID)).toEqual(cached);
+    expect(calls).toHaveLength(0);
+    expect(events).toHaveLength(0);
+    // Without a cache: the block rejects the view with no event and no write.
+    await db.careInfo.clear();
+    await expect(
+      service.ensurePerenualSnapshot(MONSTERA_ID),
+    ).rejects.toMatchObject({ code: "blocked" });
+    expect(calls).toHaveLength(0);
+    expect(events).toHaveLength(0);
+  });
+});
+
+describe("003 US2 persistent invalid/forbidden/quota blocks (T025/T027)", () => {
+  const BLOCK_CASES: Array<{
+    status: 401 | 403 | 429;
+    adapterCode: "invalidCredential" | "forbidden" | "quota";
+    persisted: "invalid" | "forbidden" | "quota";
+    nextAction: "checkCredential" | "retryLater";
+  }> = [
+    { status: 401, adapterCode: "invalidCredential", persisted: "invalid", nextAction: "checkCredential" },
+    { status: 403, adapterCode: "forbidden", persisted: "forbidden", nextAction: "checkCredential" },
+    { status: 429, adapterCode: "quota", persisted: "quota", nextAction: "retryLater" },
+  ];
+
+  for (const testCase of BLOCK_CASES) {
+    it(`a ${String(testCase.status)} retrieval failure persists the "${testCase.persisted}" block with a timestamp`, async () => {
+      await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+      await seedConfirmedMatch(EXTERNAL_ID);
+      const { service, events } = harness(() =>
+        ok({ message: "Missing API Key." }, testCase.status),
+      );
+      await expect(
+        service.ensurePerenualSnapshot(MONSTERA_ID),
+      ).rejects.toMatchObject({ code: testCase.adapterCode });
+
+      const settings = await settingsRepository.get();
+      expect(settings.enrichmentApiKey).toBe(SENTINEL_CREDENTIAL);
+      expect(settings.enrichmentEnabled).toBe(true);
+      expect(settings.enrichmentStatus).toBe(testCase.persisted);
+      expect(settings.enrichmentStatusAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+      const failureEvents = events.filter(
+        (event) => event.operation === "ensureSnapshot",
+      );
+      expect(failureEvents).toHaveLength(1);
+      expect(failureEvents[0]).toMatchObject({
+        outcome: "failure",
+        code: testCase.adapterCode,
+        httpStatus: testCase.status,
+        nextAction: testCase.nextAction,
+        localSpeciesId: MONSTERA_ID,
+        externalSpeciesId: EXTERNAL_ID,
+      });
+      expectSafeEvents(events);
+    });
+  }
+
+  it("an automatic view makes no provider request and emits no event while blocked", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    await seedConfirmedMatch(EXTERNAL_ID);
+    await settingsRepository.update({
+      enrichmentStatus: "forbidden",
+      enrichmentStatusAt: "2026-12-11T08:00:00.000Z",
+    });
+    const { service, events, calls } = exactProvider();
+    await expect(
+      service.ensurePerenualSnapshot(MONSTERA_ID),
+    ).rejects.toMatchObject({ code: "blocked" });
+    await expect(
+      service.resolvePerenualMatch(MONSTERA_ID, { retry: true }),
+    ).rejects.toMatchObject({ code: "blocked" });
+    expect(calls).toHaveLength(0); // suppressed before any I/O
+    expect(events).toHaveLength(0); // gate rejections emit no event spam
+    // Cached content remains readable while blocked (ungated reads).
+    const cached = await cachedPerenualRow();
+    expect(await service.ensurePerenualSnapshot(MONSTERA_ID)).toEqual(cached);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("a match search failure persists the block too and keeps no half-written match", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    const { service, events } = harness(() =>
+      ok({ message: "Missing API Key." }, 429),
+    );
+    await expect(
+      service.resolvePerenualMatch(MONSTERA_ID),
+    ).rejects.toMatchObject({ code: "quota" });
+    const settings = await settingsRepository.get();
+    expect(settings.enrichmentStatus).toBe("quota");
+    // No match record was persisted on failure.
+    expect((await speciesRepository.get(MONSTERA_ID))?.perenual).toBeUndefined();
+    const matchEvents = events.filter((event) => event.operation === "match");
+    expect(matchEvents).toHaveLength(1);
+    expect(matchEvents[0]).toMatchObject({
+      operation: "match",
+      outcome: "failure",
+      code: "quota",
+      httpStatus: 429,
+      nextAction: "retryLater",
+    });
+    expectSafeEvents(events);
+  });
+
+  it("connect with a valid credential clears an existing block (reconnect)", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    await settingsRepository.update({
+      enrichmentStatus: "invalid",
+      enrichmentStatusAt: "2026-12-11T08:00:00.000Z",
+    });
+    const { service, calls } = harness((url) => {
+      if (routeOf(url).includes("species-list")) {
+        return ok(fixtures.speciesListPageOne);
+      }
+      return ok(detailsFor(EXTERNAL_ID));
+    });
+    // The empty-input reconnect re-validates the SAVED credential.
+    await service.connectPerenual(SENTINEL_CREDENTIAL);
+    const settings = await settingsRepository.get();
+    expect(settings.enrichmentStatus).toBe("connected");
+    // The block is gone: automatic attempts are allowed again.
+    await service.resolvePerenualMatch(MONSTERA_ID);
+    expect(searchRouteCalls(calls)).toHaveLength(2); // validate + match search
+  });
+
+  it("disabled outranks the persisted block and blocks without touching the status", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    await seedConfirmedMatch(EXTERNAL_ID);
+    await settingsRepository.update({
+      enrichmentEnabled: false,
+      enrichmentStatus: "quota",
+      enrichmentStatusAt: "2026-12-11T08:00:00.000Z",
+    });
+    const { service } = exactProvider();
+    await expect(
+      service.ensurePerenualSnapshot(MONSTERA_ID),
+    ).rejects.toMatchObject({ code: "disabled" });
+    const settings = await settingsRepository.get();
+    expect(settings.enrichmentStatus).toBe("quota"); // untouched by the gate
+  });
+});
+
+describe("003 US2 failure modes keep bundled advice and last-good cache (T025)", () => {
+  function hungService(): ServiceHarness {
+    const events: EnrichmentDiagnosticEvent[] = [];
+    const client = createPerenualClient({
+      fetch: (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new Error("synthetic fetch aborted mid-flight"));
+          });
+        }),
+      deadlineMs: 20,
+    });
+    const service = createEnrichmentService({
+      client,
+      online: () => true,
+      diagnostics: (event) => events.push(event),
+    });
+    return { service, events, calls: [] };
+  }
+
+  it("an overall-deadline timeout is sanitized, non-blocking, and preserves the last good snapshot", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    await seedConfirmedMatch(EXTERNAL_ID);
+    const lastGood = await cachedPerenualRow();
+    const { service, events } = hungService();
+    // The explicit refresh bypasses the cache, so the deadline really fires.
+    await expect(
+      service.refreshPerenualSnapshot(MONSTERA_ID),
+    ).rejects.toMatchObject({ code: "timeout" });
+    // The last good snapshot is untouched with its original attribution.
+    expect(
+      await careInfoRepository.bySpeciesAndSource(MONSTERA_ID, "perenual"),
+    ).toEqual(lastGood);
+    expect((await settingsRepository.get()).enrichmentStatus).toBe("connected");
+    const failureEvents = events.filter(
+      (event) => event.operation === "refreshSnapshot",
+    );
+    expect(failureEvents).toHaveLength(1);
+    expect(failureEvents[0]).toMatchObject({
+      outcome: "failure",
+      code: "timeout",
+      nextAction: "retryLater",
+      localSpeciesId: MONSTERA_ID,
+      externalSpeciesId: EXTERNAL_ID,
+    });
+    expectSafeEvents(events);
+  });
+
+  it("a network failure maps to checkConnection and never blocks", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    await seedConfirmedMatch(EXTERNAL_ID);
+    // No cached snapshot: the ensure must actually attempt the retrieval.
+    const events: EnrichmentDiagnosticEvent[] = [];
+    const service = createEnrichmentService({
+      client: createPerenualClient({
+        fetch: () =>
+          Promise.reject(
+            new Error("boom " + PERENUAL_ORIGIN + "?key=" + SENTINEL_CREDENTIAL),
+          ),
+      }),
+      online: () => true,
+      diagnostics: (event) => events.push(event),
+    });
+    await expect(
+      service.ensurePerenualSnapshot(MONSTERA_ID),
+    ).rejects.toMatchObject({ code: "network" });
+    expect((await settingsRepository.get()).enrichmentStatus).toBe("connected");
+    const failureEvents = events.filter(
+      (event) => event.operation === "ensureSnapshot",
+    );
+    expect(failureEvents).toHaveLength(1);
+    expect(failureEvents[0]).toMatchObject({
+      outcome: "failure",
+      code: "network",
+      nextAction: "checkConnection",
+    });
+    expectSafeEvents(events);
+  });
+
+  it("service failures (500/503) map to retryLater and never block or rewrite the cache", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    await seedConfirmedMatch(EXTERNAL_ID);
+    const lastGood = await cachedPerenualRow();
+    for (const status of [500, 503]) {
+      const { service, events } = harness((url) =>
+        routeOf(url).includes("species/details")
+          ? ok({ message: "boom" }, status)
+          : ok(guidePageFor(EXTERNAL_ID, 1, 1)),
+      );
+      await expect(
+        service.refreshPerenualSnapshot(MONSTERA_ID),
+      ).rejects.toMatchObject({ code: "service", status });
+      expect(
+        await careInfoRepository.bySpeciesAndSource(MONSTERA_ID, "perenual"),
+      ).toEqual(lastGood); // last good cache preserved
+      expect((await settingsRepository.get()).enrichmentStatus).toBe("connected");
+      const failureEvents = events.filter(
+        (event) => event.operation === "refreshSnapshot",
+      );
+      expect(failureEvents).toHaveLength(1);
+      expect(failureEvents[0]).toMatchObject({
+        outcome: "failure",
+        code: "service",
+        httpStatus: status,
+        nextAction: "retryLater",
+      });
+      expectSafeEvents(events);
+    }
+  });
+
+  it("a malformed/invalid response keeps the last good snapshot and never blocks", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    await seedConfirmedMatch(EXTERNAL_ID);
+    const lastGood = await cachedPerenualRow();
+    const { service, events } = harness((url) => {
+      if (routeOf(url).includes("species/details")) {
+        return ok(fixtures.speciesDetailsWrongId); // wrong identity → invalidResponse
+      }
+      return ok(guidePageFor(EXTERNAL_ID, 1, 1));
+    });
+    // Bypass the cache: an explicit refresh really performs the retrieval.
+    await expect(
+      service.refreshPerenualSnapshot(MONSTERA_ID),
+    ).rejects.toMatchObject({ code: "invalidResponse" });
+    expect(
+      await careInfoRepository.bySpeciesAndSource(MONSTERA_ID, "perenual"),
+    ).toEqual(lastGood);
+    expect((await settingsRepository.get()).enrichmentStatus).toBe("connected");
+    const failureEvents = events.filter(
+      (event) => event.operation === "refreshSnapshot",
+    );
+    expect(failureEvents).toHaveLength(1);
+    expect(failureEvents[0]).toMatchObject({
+      outcome: "failure",
+      code: "invalidResponse",
+    });
+    expectSafeEvents(events);
+  });
+
+  it("an explicit match retry failing leaves the previous match and snapshot intact", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    await seedConfirmedMatch(EXTERNAL_ID);
+    const snapshotBefore = await careInfoRepository.bySpeciesAndSource(
+      MONSTERA_ID,
+      "perenual",
+    );
+    const { service, events } = harness((url) => {
+      if (routeOf(url).includes("species-list")) {
+        return ok(fixtures.speciesListMissingPagination);
+      }
+      return ok(guidePageFor(EXTERNAL_ID, 1, 1));
+    });
+    await expect(
+      service.resolvePerenualMatch(MONSTERA_ID, { retry: true }),
+    ).rejects.toMatchObject({ code: "invalidResponse" });
+    expect((await speciesRepository.get(MONSTERA_ID))?.perenual).toMatchObject({
+      state: "matched",
+      selectedId: EXTERNAL_ID,
+      matchedBy: "botanical",
+    });
+    expect(
+      await careInfoRepository.bySpeciesAndSource(MONSTERA_ID, "perenual"),
+    ).toEqual(snapshotBefore);
+    expect((await settingsRepository.get()).enrichmentStatus).toBe("connected");
+    expect(events.filter((event) => event.operation === "match")).toHaveLength(1);
+    expectSafeEvents(events);
+  });
+});
+
+describe("003 US2 explicit content-only refresh (T025/T028)", () => {
+  it("replaces the cached snapshot with validated new content and a new retrieval time", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    await seedConfirmedMatch(EXTERNAL_ID);
+    await cachedPerenualRow(EXTERNAL_ID, "2026-12-10T09:00:00.000Z");
+    const { service, events, calls } = exactProvider();
+    const refreshed = await service.refreshPerenualSnapshot(MONSTERA_ID);
+
+    expect(refreshed.fetchedAt).not.toBe("2026-12-10T09:00:00.000Z");
+    expect(refreshed.fetchedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(refreshed.externalSpeciesId).toBe(EXTERNAL_ID);
+    expect(refreshed.payload.careGuides).toHaveLength(2);
+    // Exactly one atomic replacement lives in the cache afterwards.
+    expect(
+      await careInfoRepository.bySpeciesAndSource(MONSTERA_ID, "perenual"),
+    ).toEqual(refreshed);
+    expect(detailRouteCalls(calls)).toHaveLength(1);
+    expect(guideRouteCalls(calls)).toHaveLength(2);
+    const refreshEvents = events.filter(
+      (event) => event.operation === "refreshSnapshot",
+    );
+    expect(refreshEvents).toHaveLength(1);
+    expect(refreshEvents[0]).toMatchObject({
+      outcome: "success",
+      localSpeciesId: MONSTERA_ID,
+      externalSpeciesId: EXTERNAL_ID,
+      nextAction: "none",
+    });
+    expectSafeEvents(events);
+  });
+
+  it("a successful refresh never writes a connection status when none existed", async () => {
+    await seedConfirmedMatch(EXTERNAL_ID);
+    await cachedPerenualRow(EXTERNAL_ID, "2026-12-10T09:00:00.000Z");
+    await settingsRepository.update({
+      enrichmentApiKey: SENTINEL_CREDENTIAL,
+      enrichmentEnabled: true,
+    });
+    expect((await settingsRepository.get()).enrichmentStatus).toBeUndefined();
+    expect(
+      (await settingsRepository.get()).enrichmentStatusAt,
+    ).toBeUndefined();
+    const { service, events } = exactProvider();
+    const refreshed = await service.refreshPerenualSnapshot(MONSTERA_ID);
+    // The content is replaced; the unset connection status stays untouched.
+    expect(refreshed.fetchedAt).not.toBe("2026-12-10T09:00:00.000Z");
+    const settings = await settingsRepository.get();
+    expect(settings.enrichmentStatus).toBeUndefined();
+    expect(settings.enrichmentStatusAt).toBeUndefined();
+    expect(
+      events.filter((event) => event.operation === "refreshSnapshot"),
+    ).toHaveLength(1);
+  });
+
+  it("an explicit refresh consumed by a persisted block clears it and reconnects on success", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    await seedConfirmedMatch(EXTERNAL_ID);
+    await cachedPerenualRow(EXTERNAL_ID, "2026-12-10T09:00:00.000Z");
+    await settingsRepository.update({
+      enrichmentStatus: "quota",
+      enrichmentStatusAt: "2026-12-11T08:00:00.000Z",
+    });
+    const { service, events, calls } = exactProvider();
+    const refreshed = await service.refreshPerenualSnapshot(MONSTERA_ID);
+    expect(refreshed.fetchedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    // The block was cleared BEFORE the attempt; success writes the latest
+    // connection outcome.
+    expect((await settingsRepository.get()).enrichmentStatus).toBe("connected");
+    expect(detailRouteCalls(calls)).toHaveLength(1); // it really attempted
+    expect(
+      events.filter((event) => event.operation === "refreshSnapshot"),
+    ).toHaveLength(1);
+  });
+
+  it("a failed refresh preserves the entire previous snapshot with its original timestamp", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    await seedConfirmedMatch(EXTERNAL_ID);
+    const lastGood = await cachedPerenualRow(EXTERNAL_ID, "2026-12-10T09:00:00.000Z");
+    const { service, events } = harness((url) =>
+      routeOf(url).includes("species/details")
+        ? ok({ message: "boom" }, 503)
+        : ok(guidePageFor(EXTERNAL_ID, 1, 1)),
+    );
+    await expect(
+      service.refreshPerenualSnapshot(MONSTERA_ID),
+    ).rejects.toMatchObject({ code: "service", status: 503 });
+    expect(
+      await careInfoRepository.bySpeciesAndSource(MONSTERA_ID, "perenual"),
+    ).toEqual(lastGood);
+    expect(lastGood.fetchedAt).toBe("2026-12-10T09:00:00.000Z");
+    expect((await settingsRepository.get()).enrichmentStatus).toBe("connected");
+    const refreshEvents = events.filter(
+      (event) => event.operation === "refreshSnapshot",
+    );
+    expect(refreshEvents).toHaveLength(1);
+    expect(refreshEvents[0]).toMatchObject({
+      outcome: "failure",
+      code: "service",
+      nextAction: "retryLater",
+    });
+  });
+
+  it("refresh requires the same gates for content only and stays no-event when gated", async () => {
+    await seedConfirmedMatch(EXTERNAL_ID);
+    const lastGood = await cachedPerenualRow();
+    const { service, events, calls } = exactProvider();
+    await expect(
+      service.refreshPerenualSnapshot(MONSTERA_ID),
+    ).rejects.toMatchObject({ code: "disabled" });
+    expect(calls).toHaveLength(0);
+    expect(events).toHaveLength(0);
+    expect(
+      await careInfoRepository.bySpeciesAndSource(MONSTERA_ID, "perenual"),
+    ).toEqual(lastGood);
+  });
+
+  it("a concurrent refresh and ensure share one retrieval and its event", async () => {
+    await seedConnectedConfiguration(SENTINEL_CREDENTIAL);
+    await seedConfirmedMatch(EXTERNAL_ID);
+    const { service, events, calls } = exactProvider();
+    const [refetched, ensured] = await Promise.all([
+      service.refreshPerenualSnapshot(MONSTERA_ID),
+      service.ensurePerenualSnapshot(MONSTERA_ID),
+    ]);
+    expect(ensured).toEqual(refetched);
+    expect(detailRouteCalls(calls)).toHaveLength(1);
+    expect(guideRouteCalls(calls)).toHaveLength(2);
+    // The shared single-flight op emits ONE terminal retrieval event;
+    // whichever op leads the flight, the joiner never duplicates it.
+    const retrievalEvents = events.filter(
+      (event) =>
+        event.operation === "ensureSnapshot" ||
+        event.operation === "refreshSnapshot",
+    );
+    expect(retrievalEvents).toHaveLength(1);
   });
 });
 

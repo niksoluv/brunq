@@ -2,15 +2,22 @@ import { useState } from "react";
 import {
   completeCareActivity,
   plantsRepository,
+  undoCompletedActivity,
   type ActivityType,
   type PerenualImage,
   type PlantActivityRow,
   type PlantRow,
   type SpeciesRow,
 } from "../../data/repositories";
-import { dueState, isValidISODate, todayISO } from "../../domain/schedule";
+import {
+  dueState,
+  isValidISODate,
+  nextDueAt,
+  todayISO,
+} from "../../domain/schedule";
 import {
   ACTIVITY_LABEL,
+  COMPLETED_VERB,
   DUE_STATE_LABEL,
   GENERIC_SPECIES_LABEL,
   plantTitle,
@@ -66,10 +73,13 @@ export function ScheduleCard(props: {
   /** Injectable completion seam (defaults to the real one-action contract;
    *  tests use it to force in-flight and failure states deterministically). */
   complete?: typeof completeCareActivity;
+  /** Injectable undo seam (007 UX-03; defaults to the real transaction). */
+  undo?: typeof undoCompletedActivity;
   /** Injectable activity-save seam (defaults to the plant repository). */
   save?: SaveActivities;
 }): React.ReactElement {
   const complete = props.complete ?? completeCareActivity;
+  const undoCompletion = props.undo ?? undoCompletedActivity;
   const saveActivities: SaveActivities =
     props.save ??
     ((plantId, activities) => plantsRepository.update(plantId, { activities }));
@@ -79,6 +89,11 @@ export function ScheduleCard(props: {
   const generic = props.plant.speciesId === null || species === null;
   const [busyTypes, setBusyTypes] = useState<readonly ActivityType[]>([]);
   const [failure, setFailure] = useState<string | null>(null);
+  const [success, setSuccess] = useState<{
+    message: string;
+    type: ActivityType;
+  } | null>(null);
+  const [undoBusy, setUndoBusy] = useState(false);
 
   const runCompletion = (type: ActivityType): void => {
     // A second tap on the same action is a no-op while in flight; other
@@ -86,8 +101,20 @@ export function ScheduleCard(props: {
     if (busyTypes.includes(type)) return;
     setBusyTypes((current) => [...current, type]);
     setFailure(null);
+    setSuccess(null);
+    const activity = props.plant.activities.find(
+      (candidate) => candidate.type === type,
+    );
     void complete({ plant: props.plant, type, completedAt: todayISO() })
-      .then(() => setFailure(null))
+      .then(() =>
+        setSuccess({
+          message: `${COMPLETED_VERB[type]} ${title} · next due ${nextDueAt(
+            todayISO(),
+            activity?.intervalDays ?? 1,
+          )}`,
+          type,
+        }),
+      )
       .catch(() =>
         setFailure(
           `Could not record the ${ACTIVITY_LABEL[type]} completion. ` +
@@ -99,6 +126,27 @@ export function ScheduleCard(props: {
           current.filter((candidate) => candidate !== type),
         ),
       );
+  };
+
+  /** 007 UX-03: the just-recorded completion stays reversible in place — the
+   *  same transaction the history surface uses, so plan and history agree. */
+  const runUndo = (type: ActivityType): void => {
+    if (undoBusy) return; // one undo in flight at a time
+    setUndoBusy(true);
+    void undoCompletion({
+      plantId: props.plant.id,
+      type,
+      addedAt: props.plant.addedAt,
+    })
+      .then(() => setSuccess(null))
+      .catch(() => {
+        setSuccess(null);
+        setFailure(
+          `Could not undo the ${ACTIVITY_LABEL[type]} completion. ` +
+            "Your schedule is unchanged — please try again.",
+        );
+      })
+      .finally(() => setUndoBusy(false));
   };
 
   const saveOne = (updated: PlantActivityRow): Promise<void> =>
@@ -124,6 +172,29 @@ export function ScheduleCard(props: {
           {failure !== null ? (
             <Banner kind="error" role="alert">
               {failure}
+            </Banner>
+          ) : null}
+          {success !== null ? (
+            // 007 UX-03: immediate confirmation with the in-place undo.
+            <Banner kind="success" role="status">
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  flexWrap: "wrap",
+                }}
+              >
+                <span>{success.message}</span>
+                <Button
+                  ariaLabel={`Undo ${ACTIVITY_LABEL[success.type]} for ${title}`}
+                  disabled={undoBusy}
+                  onClick={() => runUndo(success.type)}
+                  variant="primary"
+                >
+                  {undoBusy ? "Undoing…" : "Undo"}
+                </Button>
+              </div>
             </Banner>
           ) : null}
           {props.plant.activities.map((activity) => (

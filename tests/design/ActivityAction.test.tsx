@@ -54,4 +54,10 @@ describe("ActivityAction (004, contracts/design-layer.md §2)", () => {
     // Busy is communicated by the disabled state, not a visible spinner.
     expect(button.querySelector(".MuiCircularProgress-root")).toBeNull();
   });
+
+  it("carries a native tooltip so the icon is not unlabeled on compact screens (007 UX-03)", () => {
+    render(<ActivityAction type="repotting" label={label} onClick={() => {}} />);
+    const button = screen.getByRole("button", { name: label });
+    expect(button).toHaveAttribute("title", label);
+  });
 });

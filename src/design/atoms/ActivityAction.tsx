@@ -21,6 +21,9 @@ export function ActivityAction(props: {
   return (
     <IconButton
       aria-label={props.label}
+      // 007 UX-03: the icon is unlabeled visually — the native tooltip keeps
+      // the consequence discoverable at a glance on hover-capable screens.
+      title={props.label}
       onClick={props.onClick}
       disabled={props.disabled === true || props.busy === true}
       data-activity={props.type}

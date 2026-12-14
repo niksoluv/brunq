@@ -19,7 +19,7 @@ import {
   toSpeciesRef,
   type SpeciesMatch,
 } from "../domain/search";
-import { completeActivity } from "../domain/schedule";
+import { completeActivity, undoCompleteActivity } from "../domain/schedule";
 import type { ActivityType } from "./db";
 
 /** Search result carrying the full catalog row (needed to derive the plan). */
@@ -255,6 +255,64 @@ export async function completeCareActivity(input: {
       completedAt: input.completedAt,
       ...(input.note !== undefined ? { note: input.note } : {}),
     });
+  });
+}
+
+/**
+ * Undo of the newest recorded completion (007 UX-07, one transaction): the
+ * schedule is re-anchored on the previous same-type completion (or the
+ * plant's start) and the undone log entry is removed. Guarded: only the
+ * entry whose date equals the activity's live `lastCompletedAt` can be
+ * undone, so a re-dated record or a stale second caller can never roll the
+ * schedule back twice.
+ */
+export async function undoCompletedActivity(input: {
+  plantId: string;
+  type: ActivityType;
+  addedAt: string;
+}): Promise<void> {
+  await db.transaction("rw", db.plants, db.careLog, async () => {
+    const plant = await db.plants.get(input.plantId);
+    if (plant === undefined) {
+      throw new Error(`Plant ${input.plantId} not found.`);
+    }
+    const activity = plant.activities.find(
+      (candidate) => candidate.type === input.type,
+    );
+    if (activity === undefined) {
+      throw new Error(
+        `Plant ${input.plantId} has no "${input.type}" activity to undo.`,
+      );
+    }
+    const entries = await db.careLog
+      .where("[plantId+completedAt]")
+      .between([input.plantId, ""], [input.plantId, "￿"])
+      .toArray();
+    const sameType = entries
+      .filter((candidate) => candidate.type === input.type)
+      .sort(
+        (a, b) =>
+          b.completedAt.localeCompare(a.completedAt) || b.id.localeCompare(a.id),
+      );
+    const latest = sameType[0];
+    if (latest === undefined) {
+      throw new Error(`No recorded ${input.type} completion to undo.`);
+    }
+    if (latest.completedAt !== activity.lastCompletedAt) {
+      throw new Error(
+        `The latest ${input.type} record no longer matches the current schedule.`,
+      );
+    }
+    const updatedActivity = undoCompleteActivity(
+      activity,
+      sameType[1]?.completedAt ?? null,
+      input.addedAt,
+    );
+    const activities = plant.activities.map((candidate) =>
+      candidate.type === input.type ? updatedActivity : candidate,
+    );
+    await db.plants.update(input.plantId, { activities });
+    await db.careLog.delete(latest.id);
   });
 }
 

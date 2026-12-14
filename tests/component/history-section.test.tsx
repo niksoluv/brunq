@@ -7,7 +7,9 @@ import { HistorySection } from "../../src/components/plant-detail/HistorySection
 import {
   careLogRepository,
   db,
+  plantsRepository,
   type CareLogRow,
+  type PlantRow,
 } from "../../src/data/repositories";
 
 const entry: CareLogRow = {
@@ -32,7 +34,7 @@ describe("HistorySection editing (follow-up request)", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", {
-        name: "Delete Watering entry from 2026-11-20",
+        name: "Delete Watering record from 2026-11-20",
       }),
     ).toBeInTheDocument();
   });
@@ -118,7 +120,7 @@ describe("HistorySection editing (follow-up request)", () => {
 
     await user.click(
       await screen.findByRole("button", {
-        name: "Delete Watering entry from 2026-11-20",
+        name: "Delete Watering record from 2026-11-20",
       }),
     );
     const dialog = screen.getByTestId("confirm-dialog");
@@ -131,7 +133,7 @@ describe("HistorySection editing (follow-up request)", () => {
 
     await user.click(
       screen.getByRole("button", {
-        name: "Delete Watering entry from 2026-11-20",
+        name: "Delete Watering record from 2026-11-20",
       }),
     );
     await user.click(
@@ -161,5 +163,166 @@ describe("HistorySection editing (follow-up request)", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/disk error/)).not.toBeInTheDocument();
     expect(screen.queryByText(/\/var\/db/)).not.toBeInTheDocument();
+  });
+});
+
+describe("History undo completion vs delete record (007 UX-07)", () => {
+  const plantFixture: PlantRow = {
+    id: "p1",
+    speciesId: "monstera-deliciosa",
+    displayName: "Big monstera",
+    addedAt: "2026-11-01",
+    activities: [
+      {
+        type: "watering",
+        intervalDays: 7,
+        lastCompletedAt: "2026-11-20",
+        nextDueAt: "2026-11-27",
+      },
+      {
+        type: "fertilizing",
+        intervalDays: 30,
+        lastCompletedAt: null,
+        nextDueAt: "2026-12-01",
+      },
+    ],
+  };
+
+  /** l-new is the newest watering record and matches the live schedule. */
+  async function seedHistory(): Promise<void> {
+    await careLogRepository.add({
+      id: "l-last",
+      plantId: "p1",
+      type: "watering",
+      completedAt: "2026-11-10",
+    });
+    await careLogRepository.add({
+      id: "l-new",
+      plantId: "p1",
+      type: "watering",
+      completedAt: "2026-11-20",
+      note: "soil was dry",
+    });
+    // The fertilizing record cannot match: the activity was never completed.
+    await careLogRepository.add({
+      id: "l-fer",
+      plantId: "p1",
+      type: "fertilizing",
+      completedAt: "2025-11-05",
+    });
+  }
+
+  beforeEach(async () => {
+    await db.plants.clear();
+    await plantsRepository.add(plantFixture);
+  });
+
+  it("offers Undo only on the newest entry that still matches the live schedule", async () => {
+    await seedHistory();
+    render(<HistorySection plantId="p1" />);
+    expect(
+      await screen.findByRole("button", {
+        name: "Undo Watering completion from 2026-11-20",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", {
+        name: "Undo Watering completion from 2026-11-10",
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", {
+        name: "Undo Fertilizing completion from 2025-11-05",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("undoes with explicit confirmation: record removed, schedule re-anchored", async () => {
+    await seedHistory();
+    render(<HistorySection plantId="p1" />);
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Undo Watering completion from 2026-11-20",
+      }),
+    );
+    const dialog = screen.getByTestId("confirm-dialog");
+    expect(screen.getByTestId("confirm-dialog")).toBeInTheDocument();
+    // The user is told exactly what the undo costs, including the note.
+    expect(within(dialog).getByText(/Undo this watering\?/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/soil was dry/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/deleted too/)).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Yes, undo" }));
+
+    await waitFor(async () => {
+      const entries = await careLogRepository.byPlant("p1");
+      // Only the undone watering record disappears; everything else stays.
+      expect(entries.map((e) => e.id)).toEqual(["l-last", "l-fer"]);
+    });
+    const watering = (await plantsRepository.get("p1"))!.activities.find(
+      (a) => a.type === "watering",
+    )!;
+    expect(watering.lastCompletedAt).toBe("2026-11-10");
+    expect(watering.nextDueAt).toBe("2026-11-17");
+    await waitFor(() =>
+      expect(screen.queryByTestId("confirm-dialog")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("names the deletion accurately and keeps the schedule unchanged", async () => {
+    await seedHistory();
+    render(<HistorySection plantId="p1" />);
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Delete Watering record from 2026-11-20",
+      }),
+    );
+    const dialog = screen.getByTestId("confirm-dialog");
+    expect(
+      within(dialog).getByText(/Delete this history record\?/),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/does not change the current schedule/),
+    ).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Yes, delete" }));
+
+    await waitFor(async () => {
+      const entries = await careLogRepository.byPlant("p1");
+      expect(entries.map((e) => e.id)).toEqual(["l-last", "l-fer"]);
+    });
+    // A record deletion is NOT an undo: the schedule is untouched.
+    const watering = (await plantsRepository.get("p1"))!.activities.find(
+      (a) => a.type === "watering",
+    )!;
+    expect(watering.lastCompletedAt).toBe("2026-11-20");
+    expect(watering.nextDueAt).toBe("2026-11-27");
+  });
+
+  it("shows a specific message when undo fails", async () => {
+    await seedHistory();
+    const undo = vi.fn(() => Promise.reject(new Error("disk boom")));
+    render(<HistorySection plantId="p1" undo={undo} />);
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Undo Watering completion from 2026-11-20",
+      }),
+    );
+    await user.click(
+      within(screen.getByTestId("confirm-dialog")).getByRole("button", {
+        name: "Yes, undo",
+      }),
+    );
+
+    expect(
+      await screen.findByText(/Could not undo the completion/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/disk boom/)).not.toBeInTheDocument();
+    expect(
+      (await careLogRepository.byPlant("p1")).map((e) => e.id),
+    ).toContain("l-new");
   });
 });

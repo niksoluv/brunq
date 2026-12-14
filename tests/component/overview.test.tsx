@@ -268,3 +268,124 @@ describe("OverviewScreen (US2: FR-005, FR-006, FR-007)", () => {
     });
   });
 });
+
+describe("Completion success and undo (007 UX-03 + UX-07)", () => {
+  it("confirms the completion with a success notice and restores the schedule on Undo", async () => {
+    render(<OverviewScreen />);
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", {
+        name: /Complete fertilizing for Fern A/i,
+      }),
+    );
+    const nextDue = format(
+      addDays(parseISO(`${today}T12:00:00`), 30),
+      "yyyy-MM-dd",
+    );
+    expect(
+      await screen.findByText(`Fertilized Fern A · next due ${nextDue}`),
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Undo Fertilizing for Fern A" }),
+    );
+
+    // The schedule rolls back to "never completed" and the log is empty.
+    await waitFor(async () => {
+      expect(await careLogRepository.byPlant("fern-a")).toHaveLength(0);
+    });
+    const fertilizing = (await plantsRepository.get("fern-a"))!.activities.find(
+      (a) => a.type === "fertilizing",
+    )!;
+    expect(fertilizing.lastCompletedAt).toBeNull();
+    // Restored to the derived state: anchored on the plant's start date —
+    // not the hand-set pre-completion value, which is what the anchor rule
+    // defines (007 UX-07).
+    expect(fertilizing.nextDueAt).toBe(
+      format(addDays(parseISO(`${twoDaysAgo}T12:00:00`), 30), "yyyy-MM-dd"),
+    );
+    // The notice is gone and the task is back among the actions.
+    expect(screen.queryByText(/Fertilized Fern A/)).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", {
+        name: /Complete fertilizing for Fern A/i,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("blocks a second undo while the first is in flight", async () => {
+    render(<OverviewScreen />);
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", {
+        name: /Complete fertilizing for Fern A/i,
+      }),
+    );
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spy = vi
+      .spyOn(repositories, "undoCompletedActivity")
+      .mockReturnValueOnce(gate);
+    try {
+      const undo = await screen.findByRole("button", {
+        name: "Undo Fertilizing for Fern A",
+      });
+      await user.click(undo);
+      expect(undo).toBeDisabled();
+      expect(within(undo).getByText("Undoing…")).toBeInTheDocument();
+      // A programmatic second click during the in-flight undo must be
+      // swallowed: no further mock consumption, one call.
+      fireEvent.click(undo);
+      release();
+      await waitFor(() => {
+        expect(
+          screen.queryByText(/Fertilized Fern A/),
+        ).not.toBeInTheDocument();
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("surfaces an undo failure with retry", async () => {
+    render(<OverviewScreen />);
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", {
+        name: /Complete fertilizing for Fern A/i,
+      }),
+    );
+    const spy = vi
+      .spyOn(repositories, "undoCompletedActivity")
+      .mockRejectedValueOnce(new Error("disk boom"));
+    try {
+      await user.click(
+        await screen.findByRole("button", {
+          name: "Undo Fertilizing for Fern A",
+        }),
+      );
+      expect(
+        await screen.findByText(/Could not undo the Fertilizing completion/),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/disk boom/)).not.toBeInTheDocument();
+      // The completion record is intact for a retry.
+      expect(await careLogRepository.byPlant("fern-a")).toHaveLength(1);
+
+      // Retry (the spy was consumed) succeeds with the real repository.
+      await user.click(
+        await screen.findByRole("button", {
+          name: "Undo Fertilizing for Fern A",
+        }),
+      );
+      await waitFor(async () => {
+        expect(await careLogRepository.byPlant("fern-a")).toHaveLength(0);
+      });
+      expect(screen.queryByText(/Could not undo/)).not.toBeInTheDocument();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

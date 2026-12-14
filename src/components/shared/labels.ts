@@ -38,6 +38,15 @@ export const ACTIVITY_LABEL: Record<ActivityType, string> = {
   humidity: "Humidity",
 };
 
+/** Past-tense confirmation for the completion notice (007 UX-03): an
+ *  immediate "Watered Fern A" beats a bare date change for trust. */
+export const COMPLETED_VERB: Record<ActivityType, string> = {
+  watering: "Watered",
+  fertilizing: "Fertilized",
+  repotting: "Repotted",
+  humidity: "Tended",
+};
+
 export const DUE_STATE_LABEL: Record<DueState, string> = {
   overdue: "Overdue",
   due_today: "Due today",

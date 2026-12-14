@@ -84,7 +84,7 @@ describe("PlantDetailScreen admin (US4: FR-011, FR-012, FR-015)", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", {
-        name: "Delete Watering entry from 2026-11-20",
+        name: "Delete Watering record from 2026-11-20",
       }),
     ).toBeInTheDocument();
     expect((await careLogRepository.byPlant("fern-a")).length).toBe(1);

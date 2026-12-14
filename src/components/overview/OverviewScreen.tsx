@@ -4,12 +4,31 @@ import { format, addDays, parseISO } from "date-fns";
 import {
   completeCareActivity,
   plantsRepository,
+  undoCompletedActivity,
+  type ActivityType,
   type PlantRow,
   type PlantActivityRow,
 } from "../../data/repositories";
-import { dueState, todayISO, type DueState } from "../../domain/schedule";
-import { ACTIVITY_LABEL, DUE_STATE_LABEL, plantTitle } from "../shared/labels";
-import { Button, Card, EmptyState, StatusPill, Typography } from "../../design";
+import {
+  dueState,
+  nextDueAt,
+  todayISO,
+  type DueState,
+} from "../../domain/schedule";
+import {
+  ACTIVITY_LABEL,
+  COMPLETED_VERB,
+  DUE_STATE_LABEL,
+  plantTitle,
+} from "../shared/labels";
+import {
+  Banner,
+  Button,
+  Card,
+  EmptyState,
+  StatusPill,
+  Typography,
+} from "../../design";
 
 /**
  * The daily decision surface (US2, redesigned by 007 / UX-02 + UX-08):
@@ -100,13 +119,36 @@ export function OverviewScreen(): React.ReactElement {
     [],
     undefined,
   );
+  /** What was just recorded and what can still be reversed (007 UX-03). */
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [undoBusy, setUndoBusy] = useState(false);
+  const runUndo = (target: UndoTarget): void => {
+    if (undoBusy) return; // one undo in flight at a time
+    setUndoBusy(true);
+    void undoCompletedActivity({
+      plantId: target.plantId,
+      type: target.type,
+      addedAt: target.addedAt,
+    })
+      .then(() => setNotice(null))
+      .catch(() =>
+        setNotice({
+          kind: "error",
+          message: `Could not undo the ${target.label} completion — please try again.`,
+          undo: target,
+        }),
+      )
+      .finally(() => setUndoBusy(false));
+  };
+
   if (plants === undefined) {
     return <Typography variant="muted">Loading…</Typography>;
   }
 
   const today = todayISO();
   const tasks = collectTasks(plants, today);
-  if (tasks.length === 0) {
+
+  if (tasks.length === 0 && notice === null) {
     return (
       <EmptyState
         message="Nothing due right now."
@@ -118,6 +160,11 @@ export function OverviewScreen(): React.ReactElement {
   return (
     <>
       <Typography variant="screenTitle">Today</Typography>
+      <CompletionNoticeBanner
+        notice={notice}
+        undoBusy={undoBusy}
+        onUndo={runUndo}
+      />
       {SECTION_ORDER.map((section) => {
         const sectionTasks = tasks.filter((task) => task.section === section);
         if (sectionTasks.length === 0) return null;
@@ -134,6 +181,13 @@ export function OverviewScreen(): React.ReactElement {
                     key={`${task.plant.id}::${task.activity.type}`}
                     task={task}
                     today={today}
+                    onCompleted={(target, nextDue) =>
+                      setNotice({
+                        kind: "success",
+                        message: `${COMPLETED_VERB[target.type]} ${target.plantName} · next due ${nextDue}`,
+                        undo: target,
+                      })
+                    }
                   />
                 ))}
               </details>
@@ -148,6 +202,13 @@ export function OverviewScreen(): React.ReactElement {
                 key={`${task.plant.id}::${task.activity.type}`}
                 task={task}
                 today={today}
+                onCompleted={(target, nextDue) =>
+                  setNotice({
+                    kind: "success",
+                    message: `${COMPLETED_VERB[target.type]} ${target.plantName} · next due ${nextDue}`,
+                    undo: target,
+                  })
+                }
               />
             ))}
           </section>
@@ -157,12 +218,72 @@ export function OverviewScreen(): React.ReactElement {
   );
 }
 
+/** The completion the notice offers to reverse (007 UX-03/UX-07): every
+ *  label needed to name the action and its confirmation, plus the data the
+ *  undo transaction needs. */
+interface UndoTarget {
+  plantId: string;
+  type: ActivityType;
+  addedAt: string;
+  label: string;
+  plantName: string;
+}
+
+/** A just-confirmed completion ("Watered Fern A · next due …") or its failed
+ *  undo, both reversible while they stay on screen. */
+type Notice =
+  | { kind: "success"; message: string; undo: UndoTarget }
+  | { kind: "error"; message: string; undo: UndoTarget };
+
+/** The completion notice lives above the sections: the immediate
+ *  confirmation with its Undo control (retry keeps the same control after a
+ *  failure; the undone schedule returns via the live query). */
+function CompletionNoticeBanner(props: {
+  notice: Notice | null;
+  undoBusy: boolean;
+  onUndo: (target: UndoTarget) => void;
+}): React.ReactElement | null {
+  if (props.notice === null) return null;
+  const notice = props.notice;
+  return (
+    <Banner
+      kind={notice.kind === "success" ? "success" : "error"}
+      role={notice.kind === "success" ? "status" : "alert"}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          flexWrap: "wrap",
+        }}
+      >
+        <span>{notice.message}</span>
+        <Button
+          ariaLabel={`Undo ${notice.undo.label} for ${notice.undo.plantName}`}
+          onClick={() => props.onUndo(notice.undo)}
+          disabled={props.undoBusy}
+          variant="primary"
+        >
+          {props.undoBusy ? "Undoing…" : "Undo"}
+        </Button>
+      </div>
+    </Banner>
+  );
+}
+
 /** Per-row work state (007 UX-06): the Complete control turns into a busy
  *  state while the write is in flight and never lets a failure disappear
  *  into the console; the error message with retry stays in the row. */
 type RowStatus = { state: "idle" } | { state: "busy" } | { state: "error" };
 
-function TaskRow(props: { task: PlantTask; today: string }): React.ReactElement {
+function TaskRow(props: {
+  task: PlantTask;
+  today: string;
+  /** Reports the confirmed completion so the screen can show its notice
+   *  with Undo (007 UX-03); absence keeps the old one-action behavior. */
+  onCompleted?: (target: UndoTarget, nextDue: string) => void;
+}): React.ReactElement {
   const done = props.task.section === "done_today";
   // A failed row must re-run from fresh state; the success path simply
   // unmounts this row via the live query.
@@ -178,7 +299,19 @@ function TaskRow(props: { task: PlantTask; today: string }): React.ReactElement 
       type: task.activity.type,
       completedAt: todayISO(),
     })
-      .then(() => setStatus({ state: "idle" }))
+      .then(() => {
+        setStatus({ state: "idle" });
+        props.onCompleted?.(
+          {
+            plantId: task.plant.id,
+            type: task.activity.type,
+            addedAt: task.plant.addedAt,
+            label,
+            plantName,
+          },
+          nextDueAt(todayISO(), task.activity.intervalDays),
+        );
+      })
       .catch((error: unknown) => {
         console.error("Completion failed:", error);
         setStatus({ state: "error" });

@@ -142,6 +142,27 @@ export function completeActivity(
 }
 
 /**
+ * Undo of the latest completion (007 UX-07): the state becomes "as if the
+ * completion never happened" — anchored on the previous same-type completion
+ * (`previousLastCompletedAt`, else the plant's start date) and the future is
+ * recomputed from the CURRENT interval (surviving an interval adjustment
+ * between completion and undo). Purity: no I/O; the repository runs this
+ * inside the same transaction that removes the undone log entry.
+ */
+export function undoCompleteActivity(
+  state: ActivityState,
+  previousLastCompletedAt: ISODate | null,
+  addedAt: ISODate,
+): ActivityState {
+  const anchor = previousLastCompletedAt ?? addedAt;
+  return {
+    ...state,
+    lastCompletedAt: previousLastCompletedAt,
+    nextDueAt: nextDueAt(anchor, state.intervalDays),
+  };
+}
+
+/**
  * Interval adjustments (FR-011) affect only future occurrences: the new
  * nextDue is recomputed from the same anchor, and history is untouched.
  * Shortening may make the next due past-dated — that is honest overdue.

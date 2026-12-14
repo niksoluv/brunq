@@ -444,3 +444,102 @@ describe("003: source-specific cache reads with identity checks (data-model §3)
     ).toBeDefined();
   });
 });
+
+/**
+ * 007 UX-07: one transaction for undo — re-anchor the schedule AND remove
+ * only the newest same-type log. The cases import the function dynamically so
+ * the RED run fails with "undo not implemented" while every 003 case above
+ * stays observable.
+ */
+describe("undoCompletedActivity (007 UX-07)", () => {
+  function syncedPlant(overrides: Partial<PlantRow["activities"][number]> = {}): PlantRow {
+    return {
+      id: "p1",
+      speciesId: "monstera-deliciosa",
+      displayName: "Big monstera",
+      addedAt: "2026-12-01",
+      activities: [
+        {
+          type: "watering",
+          intervalDays: 7,
+          lastCompletedAt: "2026-12-10",
+          nextDueAt: "2026-12-17",
+          ...overrides,
+        },
+      ],
+    };
+  }
+
+  it("rolls the newest watering back to the previous completion, other types untouched", async () => {
+    const { undoCompletedActivity } = await import("../../src/data/repositories");
+    await plantsRepository.add(syncedPlant());
+    await careLogRepository.add({ id: "w1", plantId: "p1", type: "watering", completedAt: "2026-12-05" });
+    await careLogRepository.add({ id: "w2", plantId: "p1", type: "watering", completedAt: "2026-12-10" });
+    await careLogRepository.add({ id: "f1", plantId: "p1", type: "fertilizing", completedAt: "2026-12-03" });
+
+    await undoCompletedActivity({ plantId: "p1", type: "watering", addedAt: "2026-12-01" });
+
+    const plant = await plantsRepository.get("p1");
+    const watering = plant!.activities.find((a) => a.type === "watering")!;
+    expect(watering.lastCompletedAt).toBe("2026-12-05");
+    expect(watering.nextDueAt).toBe("2026-12-12"); // 2026-12-05 + current interval 7
+    const entries = await careLogRepository.byPlant("p1");
+    expect(entries.map((e) => e.id).sort()).toEqual(["f1", "w1"]); // only w2 removed
+  });
+
+  it("falls back to the plant start anchor when the undone entry was the first", async () => {
+    const { undoCompletedActivity } = await import("../../src/data/repositories");
+    await plantsRepository.add(syncedPlant());
+    await careLogRepository.add({ id: "w2", plantId: "p1", type: "watering", completedAt: "2026-12-10" });
+
+    await undoCompletedActivity({ plantId: "p1", type: "watering", addedAt: "2026-12-01" });
+
+    const watering = (await plantsRepository.get("p1"))!.activities[0]!;
+    expect(watering.lastCompletedAt).toBeNull();
+    expect(watering.nextDueAt).toBe("2026-12-08"); // addedAt 2026-12-01 + 7
+    expect(await careLogRepository.byPlant("p1")).toEqual([]);
+  });
+
+  it("survives an interval adjustment between completion and undo (current interval wins)", async () => {
+    const { undoCompletedActivity } = await import("../../src/data/repositories");
+    await plantsRepository.add(syncedPlant({ intervalDays: 10, nextDueAt: "2026-12-20" }));
+    await careLogRepository.add({ id: "w2", plantId: "p1", type: "watering", completedAt: "2026-12-10" });
+
+    await undoCompletedActivity({ plantId: "p1", type: "watering", addedAt: "2026-12-01" });
+
+    const watering = (await plantsRepository.get("p1"))!.activities[0]!;
+    expect(watering.intervalDays).toBe(10);
+    expect(watering.nextDueAt).toBe("2026-12-11"); // addedAt 2026-12-01 + current 10
+  });
+
+  it("refuses when the newest same-type record no longer matches the live schedule", async () => {
+    const { undoCompletedActivity } = await import("../../src/data/repositories");
+    // The activity was re-dated (correction) after the completion was logged.
+    await plantsRepository.add(syncedPlant({ lastCompletedAt: "2026-12-06", nextDueAt: "2026-12-13" }));
+    await careLogRepository.add({ id: "w1", plantId: "p1", type: "watering", completedAt: "2026-12-05" });
+    await careLogRepository.add({ id: "w2", plantId: "p1", type: "watering", completedAt: "2026-12-10" });
+
+    await expect(
+      undoCompletedActivity({ plantId: "p1", type: "watering", addedAt: "2026-12-01" }),
+    ).rejects.toThrow(/no longer matches/i);
+
+    const plant = await plantsRepository.get("p1");
+    expect(plant!.activities[0]!.lastCompletedAt).toBe("2026-12-06");
+    expect((await careLogRepository.byPlant("p1")).map((e) => e.id).sort()).toEqual(["w1", "w2"]);
+  });
+
+  it("same-day double completion removes only the newest record", async () => {
+    const { undoCompletedActivity } = await import("../../src/data/repositories");
+    await plantsRepository.add(syncedPlant());
+    await careLogRepository.add({ id: "c1", plantId: "p1", type: "watering", completedAt: "2026-12-10" });
+    await careLogRepository.add({ id: "c2", plantId: "p1", type: "watering", completedAt: "2026-12-10" });
+
+    await undoCompletedActivity({ plantId: "p1", type: "watering", addedAt: "2026-12-01" });
+
+    const entries = await careLogRepository.byPlant("p1");
+    expect(entries.map((e) => e.id)).toEqual(["c1"]);
+    const watering = (await plantsRepository.get("p1"))!.activities[0]!;
+    expect(watering.lastCompletedAt).toBe("2026-12-10");
+    expect(watering.nextDueAt).toBe("2026-12-17"); // same day anchor + 7
+  });
+});

@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { careLogRepository, type CareLogRow } from "../../data/repositories";
+import {
+  careLogRepository,
+  plantsRepository,
+  undoCompletedActivity,
+  type CareLogRow,
+} from "../../data/repositories";
 import { isValidISODate } from "../../domain/schedule";
 import { ACTIVITY_LABEL } from "../shared/labels";
 import {
@@ -17,10 +22,12 @@ import {
 
 /**
  * Per-plant history (US4 / FR-012), now correctable by request: each entry
- * can be re-dated / re-noted or removed. Writes go only through the
- * careLog repository contract; a failed change keeps the pre-edit entry and
- * surfaces a specific message. New completions are still appended by the
- * completion flow.
+ * can be re-dated / re-noted, removed, or — 007 UX-07 — undone. Undo and
+ * deletion are materially different: undo removes the newest still-synced
+ * record AND re-anchors the schedule; deleting a record only removes the
+ * log line and explicitly leaves the schedule alone. Writes go only through
+ * repository contracts; a failed change keeps the pre-edit entry and
+ * surfaces a specific message.
  */
 export function HistorySection(props: {
   plantId: string;
@@ -28,9 +35,19 @@ export function HistorySection(props: {
   save?: (row: CareLogRow) => Promise<void>;
   /** Injectable delete seam (defaults to the care-log repository). */
   remove?: (id: string) => Promise<void>;
+  /** Injectable undo seam (007 UX-07; defaults to the real transaction). */
+  undo?: typeof undoCompletedActivity;
 }): React.ReactElement {
   const save = props.save ?? ((row: CareLogRow) => careLogRepository.update(row));
   const remove = props.remove ?? ((id: string) => careLogRepository.delete(id));
+  const undoCompletion = props.undo ?? undoCompletedActivity;
+  // The live schedule decides which records are undoable (the newest one
+  // whose date still equals the activity's `lastCompletedAt`).
+  const plant = useLiveQuery(
+    async () => plantsRepository.get(props.plantId),
+    [props.plantId],
+    undefined,
+  );
   const entries = useLiveQuery(
     async () => careLogRepository.byPlant(props.plantId),
     [props.plantId],
@@ -43,6 +60,19 @@ export function HistorySection(props: {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<CareLogRow | null>(null);
+  const [undoing, setUndoing] = useState<CareLogRow | null>(null);
+
+  /** 007 UX-07 rule: undo is offered only where it is unambiguous — the
+   *  newest same-type record whose date still matches the live schedule. */
+  function canUndo(entry: CareLogRow, list: CareLogRow[]): boolean {
+    const sameType = list.filter((candidate) => candidate.type === entry.type);
+    if (sameType[0]?.id !== entry.id) return false;
+    if (plant === null || plant === undefined) return false;
+    const activity = plant.activities.find(
+      (candidate) => candidate.type === entry.type,
+    );
+    return activity !== undefined && activity.lastCompletedAt === entry.completedAt;
+  }
 
   const startEdit = (entry: CareLogRow): void => {
     setDraftDate(entry.completedAt);
@@ -77,11 +107,35 @@ export function HistorySection(props: {
     setProblem(null);
     void remove(target.id)
       .catch(() =>
-        setProblem("Could not delete the history entry. Please try again."),
+        setProblem("Could not delete the history record. Please try again."),
       )
       .finally(() => {
         setBusy(false);
         setDeleting(null);
+      });
+  };
+
+  const confirmUndo = (): void => {
+    const target = undoing;
+    if (target === null || busy) return;
+    const source = plant;
+    if (source === undefined || source === null) return;
+    setBusy(true);
+    setProblem(null);
+    void undoCompletion({
+      plantId: props.plantId,
+      type: target.type,
+      addedAt: source.addedAt,
+    })
+      .then(() => setUndoing(null))
+      .catch(() =>
+        setProblem(
+          "Could not undo the completion. Its record is kept — please try again.",
+        ),
+      )
+      .finally(() => {
+        setBusy(false);
+        setUndoing(null);
       });
   };
 
@@ -141,7 +195,10 @@ export function HistorySection(props: {
                 <HistoryRow
                   key={entry.id}
                   entry={entry}
+                  canUndo={entries === undefined ? false : canUndo(entry, entries)}
+                  busy={busy}
                   onEdit={() => startEdit(entry)}
+                  onUndo={() => setUndoing(entry)}
                   onDelete={() => setDeleting(entry)}
                 />
               ),
@@ -151,15 +208,35 @@ export function HistorySection(props: {
       )}
       <ConfirmDialog
         open={deleting !== null}
-        title="Delete this history entry?"
+        title="Delete this history record?"
         message={
           deleting !== null
-            ? `Remove the ${ACTIVITY_LABEL[deleting.type]} completion from ${deleting.completedAt}? This cannot be undone.`
+            ? `Delete the ${ACTIVITY_LABEL[deleting.type]} record from ${deleting.completedAt}? This cannot be undone and does not change the current schedule.`
             : ""
         }
         confirmLabel="Yes, delete"
         onConfirm={confirmDelete}
         onCancel={() => setDeleting(null)}
+      />
+      <ConfirmDialog
+        open={undoing !== null}
+        tone="primary"
+        title="Undo this completion?"
+        message={
+          undoing !== null ? (
+            <>
+              {`Undo this ${ACTIVITY_LABEL[undoing.type].toLowerCase()}? The record is removed from history and the schedule moves back to the previous state.`}
+              {undoing.note !== undefined
+                ? ` The note "${undoing.note}" is deleted too.`
+                : null}
+            </>
+          ) : (
+            ""
+          )
+        }
+        confirmLabel="Yes, undo"
+        onConfirm={confirmUndo}
+        onCancel={() => setUndoing(null)}
       />
     </section>
   );
@@ -167,7 +244,10 @@ export function HistorySection(props: {
 
 function HistoryRow(props: {
   entry: CareLogRow;
+  canUndo: boolean;
+  busy: boolean;
   onEdit: () => void;
+  onUndo: () => void;
   onDelete: () => void;
 }): React.ReactElement {
   const entry = props.entry;
@@ -179,6 +259,15 @@ function HistoryRow(props: {
       {entry.note !== undefined ? (
         <Typography variant="muted">{entry.note}</Typography>
       ) : null}
+      {props.canUndo ? (
+        <Button
+          ariaLabel={`Undo ${label} completion from ${entry.completedAt}`}
+          disabled={props.busy}
+          onClick={props.onUndo}
+        >
+          Undo
+        </Button>
+      ) : null}
       <Button
         ariaLabel={`Edit ${label} entry from ${entry.completedAt}`}
         onClick={props.onEdit}
@@ -187,7 +276,7 @@ function HistoryRow(props: {
       </Button>
       <Button
         variant="danger"
-        ariaLabel={`Delete ${label} entry from ${entry.completedAt}`}
+        ariaLabel={`Delete ${label} record from ${entry.completedAt}`}
         onClick={props.onDelete}
       >
         Delete

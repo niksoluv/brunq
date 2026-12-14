@@ -179,6 +179,54 @@ describe("adjustActivity (domain contract §6)", () => {
   });
 });
 
+/**
+ * 007 UX-07: undo restores the state "as if the latest completion never
+ * happened", re-anchored on the previous completion (or the plant's start)
+ * with the CURRENT interval. Imported dynamically here so the RED run of
+ * the missing export fails only these cases.
+ */
+describe("undoCompleteActivity (007 UX-07)", () => {
+  const undone: ActivityState = {
+    type: "watering",
+    intervalDays: 7,
+    lastCompletedAt: "2026-12-10",
+    nextDueAt: "2026-12-17",
+  };
+
+  it("restores the previous completion as the anchor", async () => {
+    const { undoCompleteActivity } = await import("../../src/domain/schedule");
+    const restored = undoCompleteActivity(undone, "2026-12-05", "2026-11-01");
+    expect(restored.lastCompletedAt).toBe("2026-12-05");
+    expect(restored.nextDueAt).toBe("2026-12-12"); // 2026-12-05 + 7
+  });
+
+  it("falls back to the plant's start date when nothing was completed before", async () => {
+    const { undoCompleteActivity } = await import("../../src/domain/schedule");
+    const restored = undoCompleteActivity(undone, null, "2026-12-01");
+    expect(restored.lastCompletedAt).toBeNull();
+    expect(restored.nextDueAt).toBe("2026-12-08"); // addedAt 2026-12-01 + 7
+  });
+
+  it("recomputes the future from the CURRENT interval, not the undone one", async () => {
+    const { undoCompleteActivity } = await import("../../src/domain/schedule");
+    const adjusted = { ...undone, intervalDays: 10 };
+    const restored = undoCompleteActivity(
+      adjusted,
+      "2026-12-05",
+      "2026-11-01",
+    );
+    expect(restored.intervalDays).toBe(10);
+    expect(restored.nextDueAt).toBe("2026-12-15"); // 2026-12-05 + current 10
+  });
+
+  it("does not mutate the input state", async () => {
+    const { undoCompleteActivity } = await import("../../src/domain/schedule");
+    undoCompleteActivity(undone, null, "2026-12-01");
+    expect(undone.lastCompletedAt).toBe("2026-12-10");
+    expect(undone.nextDueAt).toBe("2026-12-17");
+  });
+});
+
 describe("isValidISODate (entry editing validation)", () => {
   it("accepts real calendar dates in YYYY-MM-DD form", () => {
     expect(isValidISODate("2026-12-10")).toBe(true);

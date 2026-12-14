@@ -624,3 +624,91 @@ describe("ScheduleCard inline entry editing (watering/fertilizing)", () => {
     ).toBeEnabled();
   });
 });
+
+describe("ScheduleCard completion success and undo (007 UX-03)", () => {
+  beforeEach(async () => {
+    await db.plants.clear();
+    await db.careLog.clear();
+  });
+
+  it("confirms the completion with a notice and restores the previous state on undo", async () => {
+    await plantsRepository.add(plant);
+    await careLogRepository.add({
+      id: "wold",
+      plantId: "p1",
+      type: "watering",
+      completedAt: "2026-11-10",
+    });
+    await careLogRepository.add({
+      id: "wnew",
+      plantId: "p1",
+      type: "watering",
+      completedAt: "2026-11-20",
+    });
+    render(<ScheduleCard plant={plant} species={species} />);
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", {
+        name: /Complete Watering for Big monstera/i,
+      }),
+    );
+    const nextDue = format(
+      addDays(parseISO(`${today}T12:00:00`), 7),
+      "yyyy-MM-dd",
+    );
+    expect(
+      await screen.findByText(`Watered Big monstera · next due ${nextDue}`),
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Undo Watering for Big monstera" }),
+    );
+
+    // Only today's completion record is removed; the earlier records stay
+    // (newest first, matching the history ordering).
+    await waitFor(async () => {
+      const entries = await careLogRepository.byPlant("p1");
+      expect(entries.map((e) => e.id)).toEqual(["wnew", "wold"]);
+    });
+    const watering = (await plantsRepository.get("p1"))!.activities.find(
+      (a) => a.type === "watering",
+    )!;
+    expect(watering.lastCompletedAt).toBe("2026-11-20");
+    expect(watering.nextDueAt).toBe("2026-11-27"); // 2026-11-20 + 7
+    expect(screen.queryByText(/Watered Big monstera/)).not.toBeInTheDocument();
+  });
+
+  it("reports a failed undo without leaking the cause", async () => {
+    await plantsRepository.add(plant);
+    await careLogRepository.add({
+      id: "wnew",
+      plantId: "p1",
+      type: "watering",
+      completedAt: "2026-11-20",
+    });
+    const undo = vi.fn(() => Promise.reject(new Error("disk failure")));
+    render(<ScheduleCard plant={plant} species={species} undo={undo} />);
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", {
+        name: /Complete Watering for Big monstera/i,
+      }),
+    );
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Undo Watering for Big monstera",
+      }),
+    );
+
+    expect(
+      await screen.findByText(/Could not undo the Watering completion/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/disk failure/)).not.toBeInTheDocument();
+    // Nothing moved: the schedule and the log keep the completion.
+    const watering = (await plantsRepository.get("p1"))!.activities.find(
+      (a) => a.type === "watering",
+    )!;
+    expect(watering.lastCompletedAt).toBe(today);
+    expect((await careLogRepository.byPlant("p1")).length).toBe(2);
+  });
+});

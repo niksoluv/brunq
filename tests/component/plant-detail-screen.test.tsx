@@ -429,7 +429,7 @@ describe("PlantDetailScreen FR-009 regression guards (US3, contracts §3/§4)", 
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", {
-        name: "Delete Watering entry from 2026-11-20",
+        name: "Delete Watering record from 2026-11-20",
       }),
     ).toBeInTheDocument();
     expect(await careLogRepository.byPlant("fern-a")).toHaveLength(1);

@@ -154,3 +154,100 @@ describe("manual missing activity (003 T040, US3 / FR-017)", () => {
     expect((await plantsRepository.get("manual-plant"))!.activities).toHaveLength(1);
   });
 });
+
+describe("activity-specific interval bounds (007 UX-05)", () => {
+  beforeEach(async () => {
+    await db.plants.clear();
+    await db.careLog.clear();
+  });
+
+  const repottingPlant: PlantRow = {
+    id: "p540",
+    speciesId: "monstera-deliciosa",
+    displayName: "Fern 540",
+    addedAt: "2026-11-01",
+    activities: [
+      {
+        type: "repotting",
+        intervalDays: 540,
+        lastCompletedAt: null,
+        nextDueAt: "2099-01-01",
+      },
+    ],
+  };
+
+  it("keeps a valid generated repotting interval editable and enabled", async () => {
+    await plantsRepository.add(repottingPlant);
+    render(<AdjustPlanControl plant={repottingPlant} />);
+    const input = screen.getByLabelText(/Repotting interval \(days\)/i) as HTMLInputElement;
+    expect(input).toHaveValue(540);
+    // 540 lies inside the generated 180–730 baseline band and must not be
+    // presented as invalid (the pre-007 universal cap did exactly that).
+    expect(screen.getByRole("button", { name: /apply/i })).toBeEnabled();
+  });
+
+  it("applies a new repotting interval by re-anchoring, history untouched", async () => {
+    await plantsRepository.add(repottingPlant);
+    render(<AdjustPlanControl plant={repottingPlant} />);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText(/Repotting interval \(days\)/i);
+    await user.clear(input);
+    await user.type(input, "520");
+    await user.click(screen.getByRole("button", { name: /apply/i }));
+
+    const saved = await waitFor(async () => {
+      const row = await plantsRepository.get("p540");
+      if (row === undefined || row.activities[0]!.intervalDays !== 520) {
+        throw new Error("not saved yet");
+      }
+      return row;
+    });
+    expect(saved.activities[0]!.intervalDays).toBe(520);
+    // Recomputed from the same anchor (addedAt — never completed yet), not
+    // from today.
+    expect(saved.activities[0]!.nextDueAt).toBe(
+      format(addDays(parseISO("2026-11-01T12:00:00"), 520), "yyyy-MM-dd"),
+    );
+    expect((await careLogRepository.byPlant("p540"))).toHaveLength(0);
+  });
+
+  it("accepts 730 as the repotting maximum and explains the range when exceeded", async () => {
+    await plantsRepository.add(repottingPlant);
+    render(<AdjustPlanControl plant={repottingPlant} />);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText(/Repotting interval \(days\)/i);
+    await user.clear(input);
+    await user.type(input, "730");
+    expect(screen.getByRole("button", { name: /apply/i })).toBeEnabled();
+
+    await user.clear(input);
+    await user.type(input, "731");
+    expect(screen.getByRole("button", { name: /apply/i })).toBeDisabled();
+    expect(
+      screen.getByText(/Valid range: 1–730 days for repotting/i),
+    ).toBeInTheDocument();
+    expect(repottingPlant.activities[0]!.intervalDays).toBe(540);
+  });
+
+  it("keeps watering within one year: 366 is rejected with its own range", async () => {
+    const wateringPlant: PlantRow = {
+      id: "p365",
+      speciesId: null,
+      displayName: "Fern 365",
+      addedAt: "2026-11-01",
+      activities: [
+        { type: "watering", intervalDays: 7, lastCompletedAt: null, nextDueAt: "2099-01-01" },
+      ],
+    };
+    await plantsRepository.add(wateringPlant);
+    render(<AdjustPlanControl plant={wateringPlant} />);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText(/Watering interval \(days\)/i);
+    await user.clear(input);
+    await user.type(input, "366");
+    expect(screen.getByRole("button", { name: /apply/i })).toBeDisabled();
+    expect(
+      screen.getByText(/Valid range: 1–365 days for watering/i),
+    ).toBeInTheDocument();
+  });
+});

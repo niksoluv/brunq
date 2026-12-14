@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { addDays, format, parseISO } from "date-fns";
+import * as repositories from "../../src/data/repositories";
 import {
   careLogRepository,
   db,
@@ -51,14 +52,14 @@ beforeEach(async () => {
 });
 
 describe("OverviewScreen (US2: FR-005, FR-006, FR-007)", () => {
-  it("groups due-today, overdue and upcoming across all plants", async () => {
+  it("groups due-today, overdue and the 7-day horizon across all plants", async () => {
     render(<OverviewScreen />);
     const overdueHeading = await screen.findByRole("heading", { name: /overdue/i });
     expect(
       screen.getByRole("heading", { name: /due today/i }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { name: /upcoming/i }),
+      screen.getByRole("heading", { name: /next 7 days/i }),
     ).toBeInTheDocument();
 
     const overdueSection = overdueHeading.closest("section") as HTMLElement;
@@ -73,14 +74,28 @@ describe("OverviewScreen (US2: FR-005, FR-006, FR-007)", () => {
       within(todaySection).getByText(/Fertilizing · Fern A/),
     ).toBeInTheDocument();
 
-    const upcomingSection = screen
-      .getByRole("heading", { name: /upcoming/i })
+    // Watering · Fern B (in 3 days) stays in the default horizon…
+    const horizonSection = screen
+      .getByRole("heading", { name: /next 7 days/i })
       .closest("section") as HTMLElement;
     expect(
-      within(upcomingSection).getByText(/Watering · Fern B/),
+      within(horizonSection).getByText(/Watering · Fern B/),
     ).toBeInTheDocument();
+    // …while Fern A's 540-day repotting (in 10 days) must not dilute it (007 UX-02).
     expect(
-      within(upcomingSection).getByText(/Repotting · Fern A/),
+      within(horizonSection).queryByText(/Repotting · Fern A/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps distant tasks reachable behind the collapsed Later section", async () => {
+    render(<OverviewScreen />);
+    // Collapsed by default but present: the summary carries the count…
+    expect(await screen.findByText("Later (1)")).toBeInTheDocument();
+    // …while the task itself only renders inside the details block.
+    const details = screen.getByText("Later (1)").closest("details");
+    expect(details).not.toBeNull();
+    expect(
+      within(details as HTMLElement).getByText(/Repotting · Fern A/),
     ).toBeInTheDocument();
   });
 
@@ -115,7 +130,7 @@ describe("OverviewScreen (US2: FR-005, FR-006, FR-007)", () => {
     });
   });
 
-  it("after completion the task leaves the due-today group", async () => {
+  it("moves the completed task to Completed today with its next occurrence (007 UX-02)", async () => {
     render(<OverviewScreen />);
     const user = userEvent.setup();
     await user.click(
@@ -123,15 +138,94 @@ describe("OverviewScreen (US2: FR-005, FR-006, FR-007)", () => {
         name: /Complete fertilizing for Fern A/i,
       }),
     );
-    // The completed task leaves "due today" and re-appears as upcoming.
+    // The completed task leaves the action list and becomes today's record,
+    // with its next occurrence as secondary text — never re-listed as a task
+    // to do again the same day.
     await waitFor(() => {
-      const upcomingSection = screen
-        .getByRole("heading", { name: /upcoming/i })
+      const doneSection = screen
+        .getByRole("heading", { name: /completed today/i })
         .closest("section") as HTMLElement;
       expect(
-        within(upcomingSection).getByText(/Fertilizing · Fern A/),
+        within(doneSection).getByText(/Fertilizing · Fern A/),
       ).toBeInTheDocument();
     });
+    expect(
+      screen.getByText(`Next due ${format(addDays(parseISO(`${today}T12:00:00`), 30), "yyyy-MM-dd")}`),
+    ).toBeInTheDocument();
+    // No further Complete control for the done activity.
+    expect(
+      screen.queryByRole("button", { name: /Complete fertilizing for Fern A/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows a busy state during the write and blocks duplicate submission (007 UX-06)", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spy = vi
+      .spyOn(repositories, "completeCareActivity")
+      .mockReturnValueOnce(gate);
+    try {
+      render(<OverviewScreen />);
+      const user = userEvent.setup();
+      await user.click(
+        await screen.findByRole("button", {
+          name: /Complete fertilizing for Fern A/i,
+        }),
+      );
+      const busy = screen.getByRole("button", {
+        name: /Complete fertilizing for Fern A/i,
+      });
+      expect(busy).toBeDisabled();
+      expect(within(busy).getByText("Completing…")).toBeInTheDocument();
+      // A programmatic second click during the in-flight write must be
+      // swallowed by the row guard: no further mock consumption, one write.
+      fireEvent.click(busy);
+
+      // The mocked write resolves without touching the DB, so the row stays
+      // but returns to an actionable state (busy state cleared, errorless).
+      release();
+      await waitFor(() => {
+        expect(
+          screen.getByRole("button", {
+            name: /Complete fertilizing for Fern A/i,
+          }),
+        ).toBeEnabled();
+      });
+      // Nothing was written while busy: one in-flight write per row.
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect((await careLogRepository.byPlant("fern-a"))).toHaveLength(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("shows an inline failure state and supports retry (007 UX-06)", async () => {
+    const spy = vi
+      .spyOn(repositories, "completeCareActivity")
+      .mockRejectedValueOnce(new Error("write failed"));
+    try {
+      render(<OverviewScreen />);
+      const user = userEvent.setup();
+      await user.click(
+        await screen.findByRole("button", {
+          name: /Complete fertilizing for Fern A/i,
+        }),
+      );
+      expect(await screen.findByText(/Recording the completion failed/i)).toBeInTheDocument();
+      // The row keeps its action and the failure never blocks retry.
+      await user.click(
+        screen.getByRole("button", { name: /Complete fertilizing for Fern A/i }),
+      );
+      await waitFor(async () => {
+        const entries = await careLogRepository.byPlant("fern-a");
+        expect(entries).toHaveLength(1);
+        expect(entries[0]!.type).toBe("fertilizing");
+      });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("shows a stale overdue backlog in full and clears just the completed task (edge case)", async () => {

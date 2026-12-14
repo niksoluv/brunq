@@ -32,6 +32,20 @@ export type {
  *  it via occasionalMist or pebble_tray (domain contract §1). */
 const HUMIDITY_INTERVAL_DAYS = 7;
 
+/**
+ * Per-activity interval bounds for user adjustments (007 design fixes;
+ * UX-05). There is deliberately no universal cap: generated repotting
+ * baselines live in 180–730 days, so a repotting adjustment must accept
+ * those; the other activities stay within one year. Bounds are validated
+ * at the UI/service edges; the domain rules themselves stay ≥ 1.
+ */
+export const MAX_INTERVAL_DAYS: Record<ActivityType, number> = {
+  watering: 365,
+  fertilizing: 365,
+  repotting: 730,
+  humidity: 365,
+};
+
 /** ISO dates compare lexicographically as strings — YYYY-MM-DD is
  *  order-safe without any Date arithmetic (domain contract §4). */
 

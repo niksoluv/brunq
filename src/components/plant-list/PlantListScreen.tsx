@@ -122,12 +122,20 @@ function PlantCard(props: { row: PlantListRow }): React.ReactElement {
           />
           <div style={{ flex: 1, minWidth: 0 }}>
             <Typography variant="cardTitle">{title}</Typography>
-            <Typography variant="muted">{speciesLabel(plant)}</Typography>
+            {/* UX-01: the joined species must drive the label, or My plants
+             *  shows "Species unknown" for a plant whose detail page is
+             *  species-specific. `species ?? null` keeps the generic label
+             *  only when the identity is really absent. */}
+            <Typography variant="muted">
+              {speciesLabel(plant, props.row.species)}
+            </Typography>
             {nextWatering !== undefined && badge !== undefined ? (
-              <Typography variant="muted">
+              // 007 UX-16: the Chip renders a div — never nest it in a
+              // paragraph Typography; this muted line is a block wrapper.
+              <div>
                 <StatusPill state={badgeState!} label={badge} />{" "}
                 Next watering: {nextWatering.nextDueAt}
-              </Typography>
+              </div>
             ) : null}
             {props.row.image !== undefined ? (
               <Typography variant="attribution">Photo: Perenual</Typography>

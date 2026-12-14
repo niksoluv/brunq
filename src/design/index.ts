@@ -34,3 +34,4 @@ export { ActivityIcon } from "./atoms/ActivityIcon";
 export { ActivityAction } from "./atoms/ActivityAction";
 export { PlantImage, type PlantImageProps } from "./atoms/PlantImage";
 export { ExternalLink, type ExternalLinkProps } from "./atoms/ExternalLink";
+export { NavLink, type NavLinkProps } from "./atoms/NavLink";

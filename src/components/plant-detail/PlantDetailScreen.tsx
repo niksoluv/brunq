@@ -1,4 +1,5 @@
 import { useLiveQuery } from "dexie-react-hooks";
+import { EmptyState, NavLink, Typography } from "../../design";
 import {
   careInfoRepository,
   plantsRepository,
@@ -9,7 +10,6 @@ import { InfoSection } from "./InfoSection";
 import { AdjustPlanControl } from "./AdjustPlanControl";
 import { HistorySection } from "./HistorySection";
 import { EditDeleteSection } from "./EditDeleteSection";
-import { EmptyState, Typography } from "../../design";
 import { navigate } from "../../router";
 import type { EnrichmentService } from "../../services/enrichment";
 import { perenualSpeciesPageUrl } from "../../services/perenual-links";
@@ -83,6 +83,11 @@ export function PlantDetailScreen(props: {
 
   return (
     <>
+      {/* 007 UX-12: make the collection → detail hierarchy explicit. A plain
+       *  hash anchor keeps the hash router (browser-back) working. */}
+      <nav aria-label="Collection breadcrumb">
+        <NavLink href="#/plants">← My plants</NavLink>
+      </nav>
       <ScheduleCard
         plant={plant}
         species={species}

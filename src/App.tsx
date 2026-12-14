@@ -111,12 +111,14 @@ export default function App(): React.ReactElement {
     });
   }, []);
 
+  // 007 UX-12: plant detail belongs to the collection — My plants is the
+  // logical parent and must carry the active cue, not Today.
   const activeNav =
     route.name === "add"
       ? "Add plant"
       : route.name === "settings"
         ? "Settings"
-        : route.name === "plants"
+        : route.name === "plants" || route.name === "plant"
           ? "Plants"
           : "Today";
 

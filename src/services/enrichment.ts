@@ -19,7 +19,7 @@ import {
   type StartingPlanProposal,
 } from "./perenual-mapping";
 import { addExternalSpeciesWithPlant, careInfoRepository, plantsRepository, replaceSpeciesMatch, settingsRepository, speciesRepository, newId, type CareGuideSection, type CareInfoRow, type EnrichmentStatus, type ExternalSpeciesSummary, type PerenualMatch, type PerenualSpeciesDetails, type PlantRow, type SpeciesRow } from "../data/repositories";
-import { adjustActivity, createCarePlan, todayISO } from "../domain/schedule";
+import { adjustActivity, createCarePlan, MAX_INTERVAL_DAYS, todayISO } from "../domain/schedule";
 import type { ActivityType, ISODate } from "../domain/types";
 
 export interface CareInfoPayload {
@@ -1056,12 +1056,17 @@ export async function addManualActivity(
   if (!MANUAL_ACTIVITY_TYPES.includes(input.type)) {
     throw new Error(`A "${input.type}" activity cannot be added manually.`);
   }
+  // Activity-specific bounds (007 UX-05): repotting keeps the catalog's
+  // 180–730 baseline in range instead of a universal 365-day cap.
+  const maxDays = MAX_INTERVAL_DAYS[input.type];
   if (
     !Number.isInteger(input.intervalDays) ||
     input.intervalDays < 1 ||
-    input.intervalDays > 365
+    input.intervalDays > maxDays
   ) {
-    throw new Error("The interval must be a whole number of days from 1 to 365.");
+    throw new Error(
+      `The interval must be a whole number of days from 1 to ${maxDays}.`,
+    );
   }
   if (input.plant.activities.some((activity) => activity.type === input.type)) {
     throw new Error(

@@ -8,9 +8,10 @@ import {
   addManualActivity,
   type EnrichmentDiagnostics,
 } from "../../services/enrichment";
-import { adjustActivity, todayISO } from "../../domain/schedule";
+import { adjustActivity, MAX_INTERVAL_DAYS, todayISO } from "../../domain/schedule";
 import { ACTIVITY_LABEL, DUE_STATE_LABEL } from "../shared/labels";
 import { dueState } from "../../domain/schedule";
+import type { ActivityType } from "../../domain/types";
 import { Button, Card, Stack, TextField, Typography } from "../../design";
 
 /** Recurring types that may be added manually; watering always exists. */
@@ -40,16 +41,18 @@ export function AdjustPlanControl(props: {
   const missingTypes = MANUAL_TYPES.filter(
     (type) => !props.plant.activities.some((activity) => activity.type === type),
   );
+  const maxSelected = missingType === "" ? 730 : MAX_INTERVAL_DAYS[missingType as ActivityType];
   const intervalValid =
     missingType !== "" && /^\d+$/.test(missingInterval) &&
-    Number(missingInterval) >= 1 && Number(missingInterval) <= 365;
+    Number(missingInterval) >= 1 && Number(missingInterval) <= maxSelected;
 
   const applyAdjustment = async (
     activity: PlantActivityRow,
     rawValue: string,
   ): Promise<void> => {
     const parsed = Number(rawValue);
-    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 365) {
+    const max = MAX_INTERVAL_DAYS[activity.type];
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > max) {
       console.error(`Invalid interval: ${rawValue}`);
       return;
     }
@@ -130,7 +133,7 @@ export function AdjustPlanControl(props: {
                 value={missingInterval}
                 type="number"
                 min={1}
-                max={365}
+                max={maxSelected}
                 inputAriaLabel="Interval for the new activity (days)"
                 onChange={setMissingInterval}
               />
@@ -150,7 +153,7 @@ export function AdjustPlanControl(props: {
           </Typography>
           {missingType !== "" && !intervalValid ? (
             <Typography>
-              The interval must be a whole number of days from 1 to 365.
+              The interval must be a whole number of days from 1 to {maxSelected}.
             </Typography>
           ) : null}
           {addError !== null ? (
@@ -171,7 +174,8 @@ function AdjustRow(props: {
   onApply: (rawValue: string) => void;
 }): React.ReactElement {
   const [draft, setDraft] = useState(String(props.activity.intervalDays));
-  const invalid = !/^\d+$/.test(draft) || Number(draft) < 1 || Number(draft) > 365;
+  const max = MAX_INTERVAL_DAYS[props.activity.type];
+  const invalid = !/^\d+$/.test(draft) || Number(draft) < 1 || Number(draft) > max;
   const activity = props.activity;
   const state = dueState(activity, props.today);
 
@@ -190,7 +194,7 @@ function AdjustRow(props: {
             value={draft}
             type="number"
             min={1}
-            max={365}
+            max={max}
             inputAriaLabel={`${ACTIVITY_LABEL[activity.type]} interval (days)`}
             onChange={setDraft}
           />
@@ -199,6 +203,11 @@ function AdjustRow(props: {
           Apply
         </Button>
       </Stack>
+      {invalid && /^\d+$/.test(draft) ? (
+        <Typography variant="muted">
+          Valid range: 1–{max} days for {ACTIVITY_LABEL[activity.type].toLowerCase()}.
+        </Typography>
+      ) : null}
     </Card>
   );
 }

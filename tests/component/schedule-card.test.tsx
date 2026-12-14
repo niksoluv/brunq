@@ -481,7 +481,7 @@ describe("ScheduleCard provider page link (005 US3)", () => {
 
 // Follow-up (user request): correct a watering/fertilizing entry — interval,
 // next-due date, and last-completed date — inline on the leading card.
-describe("ScheduleCard inline entry editing (watering/fertilizing)", () => {
+describe("ScheduleCard inline interval editing (007 UX-04: the routine editor)", () => {
   const openWateringEditor = async (): Promise<void> => {
     const user = userEvent.setup();
     await user.click(
@@ -489,44 +489,55 @@ describe("ScheduleCard inline entry editing (watering/fertilizing)", () => {
     );
   };
 
-  it("offers editing only on watering and fertilizing rows", () => {
-    render(<ScheduleCard plant={plant} species={species} />);
+  it("offers the routine interval editor on every activity row (007 UX-04)", () => {
+    // A dedicated four-activity plant proves the editor is universal,
+    // including types the pre-007 card left read-only.
+    const fullPlant: PlantRow = {
+      ...plant,
+      activities: [
+        ...plant.activities,
+        { type: "humidity", intervalDays: 7, lastCompletedAt: null, nextDueAt: tomorrow },
+      ],
+    };
+    render(<ScheduleCard plant={fullPlant} species={species} />);
+    for (const label of ["Watering", "Fertilizing", "Repotting", "Humidity"]) {
+      expect(
+        screen.getByRole("button", {
+          name: `Edit ${label} for Big monstera`,
+        }),
+      ).toBeInTheDocument();
+    }
+    // Date correction no longer lives on the card — Advanced correction
+    // handles direct date entry.
     expect(
-      screen.getByRole("button", { name: "Edit Watering for Big monstera" }),
-    ).toBeInTheDocument();
+      screen.queryByLabelText("Watering entry next due date"),
+    ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Edit Fertilizing for Big monstera" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /Edit Repotting for/ }),
+      screen.queryByLabelText("Watering entry last completed date"),
     ).not.toBeInTheDocument();
   });
 
-  it("saves interval, next due date, and last completed date for one activity only", async () => {
+  it("saves the interval and re-anchors next due from the anchor, keeping everything else", async () => {
     await plantsRepository.add(plant);
     render(<ScheduleCard plant={plant} species={species} />);
     const user = userEvent.setup();
     await openWateringEditor();
-
     await user.clear(screen.getByLabelText("Watering entry interval (days)"));
     await user.type(screen.getByLabelText("Watering entry interval (days)"), "10");
-    await user.clear(screen.getByLabelText("Watering entry next due date"));
-    await user.type(screen.getByLabelText("Watering entry next due date"), "2026-12-31");
-    await user.clear(screen.getByLabelText("Watering entry last completed date"));
-    await user.type(
-      screen.getByLabelText("Watering entry last completed date"),
-      "2026-12-01",
-    );
     await user.click(screen.getByRole("button", { name: "Save Watering changes" }));
 
     await waitFor(async () => {
       const saved = await plantsRepository.get("p1");
-      const watering = saved!.activities.find((a) => a.type === "watering")!;
-      expect(watering.intervalDays).toBe(10);
-      expect(watering.nextDueAt).toBe("2026-12-31");
-      expect(watering.lastCompletedAt).toBe("2026-12-01");
+      expect(
+        saved!.activities.find((a) => a.type === "watering")!.intervalDays,
+      ).toBe(10);
     });
     const saved = (await plantsRepository.get("p1"))!;
+    const watering = saved.activities.find((a) => a.type === "watering")!;
+    // Anchor rule (FR-011): the anchor stays 2026-11-20; only the future
+    // moves — 2026-11-20 + 10 = 2026-11-30.
+    expect(watering.lastCompletedAt).toBe("2026-11-20");
+    expect(watering.nextDueAt).toBe("2026-11-30");
     expect(saved.activities.find((a) => a.type === "fertilizing")).toEqual(
       plant.activities[1],
     );
@@ -539,30 +550,12 @@ describe("ScheduleCard inline entry editing (watering/fertilizing)", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("clears last completed when the field is left blank", async () => {
-    await plantsRepository.add(plant);
-    render(<ScheduleCard plant={plant} species={species} />);
-    const user = userEvent.setup();
-    await openWateringEditor();
-    await user.clear(screen.getByLabelText("Watering entry last completed date"));
-    await user.click(screen.getByRole("button", { name: "Save Watering changes" }));
-
-    await waitFor(async () => {
-      const saved = await plantsRepository.get("p1");
-      expect(
-        saved!.activities.find((a) => a.type === "watering")!.lastCompletedAt,
-      ).toBeNull();
-    });
-  });
-
-  it("blocks saving invalid intervals and dates", async () => {
+  it("shows the per-activity valid range inline and blocks out-of-range values", async () => {
     render(<ScheduleCard plant={plant} species={species} />);
     const user = userEvent.setup();
     await openWateringEditor();
     const save = screen.getByRole("button", { name: "Save Watering changes" });
     const interval = screen.getByLabelText("Watering entry interval (days)");
-    const nextDue = screen.getByLabelText("Watering entry next due date");
-    const lastCompleted = screen.getByLabelText("Watering entry last completed date");
 
     await user.clear(interval);
     await user.type(interval, "0");
@@ -570,22 +563,46 @@ describe("ScheduleCard inline entry editing (watering/fertilizing)", () => {
     await user.clear(interval);
     await user.type(interval, "366");
     expect(save).toBeDisabled();
+    expect(
+      screen.getByText(/Valid range: 1–365 days for watering/i),
+    ).toBeInTheDocument();
     await user.clear(interval);
     await user.type(interval, "7");
     expect(save).toBeEnabled();
+    // The editor explains what the save recomputes.
+    expect(
+      screen.getByText(/recomputes the next due date/i),
+    ).toBeInTheDocument();
+  });
 
-    await user.clear(nextDue);
-    await user.type(nextDue, "2026-02-30");
-    expect(save).toBeDisabled();
-    await user.clear(nextDue);
-    await user.type(nextDue, "2026-12-31");
-    expect(save).toBeEnabled();
+  it("keeps generated repotting baselines valid up to the 730 bound (007 UX-05)", async () => {
+    await plantsRepository.add(plant);
+    render(<ScheduleCard plant={plant} species={species} />);
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: "Edit Repotting for Big monstera" }),
+    );
+    const interval = screen.getByLabelText("Repotting entry interval (days)");
+    await user.clear(interval);
+    await user.type(interval, "540");
+    expect(
+      screen.getByRole("button", { name: "Save Repotting changes" }),
+    ).toBeEnabled();
 
-    await user.clear(lastCompleted);
-    await user.type(lastCompleted, "2026-13-01");
-    expect(save).toBeDisabled();
-    await user.clear(lastCompleted);
-    expect(save).toBeEnabled(); // blank last-completed is allowed
+    await user.clear(interval);
+    await user.type(interval, "730");
+    expect(
+      screen.getByRole("button", { name: "Save Repotting changes" }),
+    ).toBeEnabled();
+
+    await user.clear(interval);
+    await user.type(interval, "731");
+    expect(
+      screen.getByRole("button", { name: "Save Repotting changes" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByText(/Valid range: 1–730 days for repotting/i),
+    ).toBeInTheDocument();
   });
 
   it("cancel discards the drafts and writes nothing", async () => {

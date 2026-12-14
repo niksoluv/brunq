@@ -10,8 +10,9 @@ import {
   type SpeciesRow,
 } from "../../data/repositories";
 import {
+  adjustActivity,
   dueState,
-  isValidISODate,
+  MAX_INTERVAL_DAYS,
   nextDueAt,
   todayISO,
 } from "../../domain/schedule";
@@ -36,13 +37,6 @@ import {
   Typography,
 } from "../../design";
 
-/** Follow-up (user request): only the routine watering/fertilizing entries
- *  are correctable inline; repotting/humidity stay read-only on this card. */
-const EDITABLE_TYPES: ReadonlySet<ActivityType> = new Set<ActivityType>([
-  "watering",
-  "fertilizing",
-]);
-
 export type SaveActivities = (
   plantId: string,
   activities: PlantActivityRow[],
@@ -59,9 +53,9 @@ export type SaveActivities = (
  * can never drift apart; failures surface as a specific visible message while
  * the transaction's atomicity keeps the pre-tap schedule.
  *
- * Watering/fertilizing entries can also be corrected inline (interval, next
- * due date, last completed date) through the repository contract; validation
- * keeps impossible values out and a failed save keeps the form editable.
+ * 007 UX-04: each row's Edit is THE routine schedule editor — interval only,
+ * with per-activity bounds (007 UX-05) and next-due re-anchoring (FR-011).
+ * Direct date correction moved to the "Correct schedule" section.
  */
 export function ScheduleCard(props: {
   plant: PlantRow;
@@ -203,9 +197,9 @@ export function ScheduleCard(props: {
               activity={activity}
               today={today}
               title={title}
+              addedAt={props.plant.addedAt}
               busy={busyTypes.includes(activity.type)}
               onComplete={() => runCompletion(activity.type)}
-              editable={EDITABLE_TYPES.has(activity.type)}
               onSave={saveOne}
             />
           ))}
@@ -297,45 +291,37 @@ function ScheduleRow(props: {
   activity: PlantActivityRow;
   today: string;
   title: string;
+  addedAt: string;
   busy: boolean;
   onComplete: () => void;
-  editable: boolean;
   onSave: (updated: PlantActivityRow) => Promise<void>;
 }): React.ReactElement {
   const activity = props.activity;
   const label = ACTIVITY_LABEL[activity.type];
   const state = dueState(activity, props.today);
+  const max = MAX_INTERVAL_DAYS[activity.type];
   const [editing, setEditing] = useState(false);
   const [draftInterval, setDraftInterval] = useState(String(activity.intervalDays));
-  const [draftNextDue, setDraftNextDue] = useState(activity.nextDueAt);
-  const [draftLast, setDraftLast] = useState(activity.lastCompletedAt ?? "");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const intervalValid =
     /^\d+$/.test(draftInterval) &&
     Number(draftInterval) >= 1 &&
-    Number(draftInterval) <= 365;
-  const nextDueValid = isValidISODate(draftNextDue);
-  const lastValid = draftLast === "" || isValidISODate(draftLast);
-  const formValid = intervalValid && nextDueValid && lastValid;
+    Number(draftInterval) <= max;
+  const formValid = intervalValid;
 
   const startEditing = (): void => {
     setDraftInterval(String(activity.intervalDays));
-    setDraftNextDue(activity.nextDueAt);
-    setDraftLast(activity.lastCompletedAt ?? "");
     setSaveError(null);
     setEditing(true);
   };
 
   const save = (): void => {
     if (!formValid || saving) return;
-    const updated: PlantActivityRow = {
-      ...activity,
-      intervalDays: Number(draftInterval),
-      nextDueAt: draftNextDue,
-      lastCompletedAt: draftLast === "" ? null : draftLast,
-    };
+    // FR-011 anchor rule: only the future moves — the next due is recomputed
+    // from the current anchor (last completed, else the plant's start).
+    const updated = adjustActivity(activity, Number(draftInterval), props.addedAt);
     setSaving(true);
     setSaveError(null);
     void props
@@ -377,14 +363,12 @@ function ScheduleRow(props: {
               onClick={props.onComplete}
               busy={props.busy}
             />
-            {props.editable ? (
-              <Button
-                ariaLabel={`Edit ${label} for ${props.title}`}
-                onClick={startEditing}
-              >
-                Edit
-              </Button>
-            ) : null}
+            <Button
+              ariaLabel={`Edit ${label} for ${props.title}`}
+              onClick={startEditing}
+            >
+              Edit
+            </Button>
           </Stack>
         ) : null}
       </Stack>
@@ -395,26 +379,10 @@ function ScheduleRow(props: {
             label="Interval (days)"
             type="number"
             min={1}
-            max={365}
+            max={max}
             value={draftInterval}
             inputAriaLabel={`${label} entry interval (days)`}
             onChange={setDraftInterval}
-          />
-          <TextField
-            id={`edit-${activity.type}-next-due`}
-            label="Next due date"
-            value={draftNextDue}
-            placeholder="YYYY-MM-DD"
-            inputAriaLabel={`${label} entry next due date`}
-            onChange={setDraftNextDue}
-          />
-          <TextField
-            id={`edit-${activity.type}-last-completed`}
-            label="Last completed date"
-            value={draftLast}
-            placeholder="YYYY-MM-DD (blank = never)"
-            inputAriaLabel={`${label} entry last completed date`}
-            onChange={setDraftLast}
           />
           <Stack gap={1} wrap>
             <Button
@@ -433,12 +401,12 @@ function ScheduleRow(props: {
               Cancel
             </Button>
           </Stack>
-          {!formValid ? (
-            <Typography variant="muted">
-              Enter a whole-number interval from 1 to 365 and real dates as
-              YYYY-MM-DD (last completed may be blank).
-            </Typography>
-          ) : null}
+          {/* The routine editor explains its own rule inline (007 UX-04/05). */}
+          <Typography variant="muted">
+            Valid range: 1–{max} days for {label.toLowerCase()}. Saving the
+            changes recomputes the next due date from the last completed date
+            (or the plant's start); history is unchanged.
+          </Typography>
           {saveError !== null ? (
             <Banner kind="error" role="alert">
               {saveError}

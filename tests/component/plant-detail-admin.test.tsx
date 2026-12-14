@@ -48,10 +48,15 @@ describe("PlantDetailScreen admin (US4: FR-011, FR-012, FR-015)", () => {
   it("adjusting the interval changes future due dates only (domain §6)", async () => {
     await seed();
     render(<PlantDetailScreen plantId="fern-a" />);
-    const input = await screen.findByLabelText("Watering interval (days)");
-    await userEvent.setup().clear(input);
-    await userEvent.setup().type(input, "10");
-    await userEvent.setup().click(screen.getByRole("button", { name: /Apply/i }));
+    const user = userEvent.setup();
+    // The routine interval editor lives on the card (007 UX-04).
+    await user.click(
+      await screen.findByRole("button", { name: /Edit Watering for/i }),
+    );
+    const input = await screen.findByLabelText("Watering entry interval (days)");
+    await user.clear(input);
+    await user.type(input, "10");
+    await user.click(screen.getByRole("button", { name: "Save Watering changes" }));
 
     await waitFor(async () => {
       const updated = await plantsRepository.get("fern-a");

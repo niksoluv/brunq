@@ -7,7 +7,7 @@ import {
 } from "../../data/repositories";
 import { ScheduleCard } from "./ScheduleCard";
 import { InfoSection } from "./InfoSection";
-import { AdjustPlanControl } from "./AdjustPlanControl";
+import { CorrectScheduleControl } from "./CorrectScheduleControl";
 import { HistorySection } from "./HistorySection";
 import { EditDeleteSection } from "./EditDeleteSection";
 import { navigate } from "../../router";
@@ -98,7 +98,7 @@ export function PlantDetailScreen(props: {
       />
       <EditDeleteSection plant={plant} species={species} />
       <InfoSection plant={plant} species={species} enrichment={props.enrichment} />
-      <AdjustPlanControl plant={plant} />
+      <CorrectScheduleControl plant={plant} />
       <HistorySection plantId={plant.id} />
     </>
   );

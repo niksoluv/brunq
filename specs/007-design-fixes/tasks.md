@@ -61,10 +61,17 @@ tests (perenual adapter/mapping, paused T013→T014) are excluded from the
   moved to the renamed "Delete Watering record" wording in the same step.
   Deferred from UX-03 (follow-up in this phase): optional completion note at
   the notice ("Add a note") — no required step.
-- [ ] T008 UX-04 One schedule editor: inline Edit keeps interval (+dates),
-  Adjust plan section becomes the advanced correction flow, duplicate
-  interval editor removed; unchanged values never disable Apply without an
-  explanation.
+- [x] T008 UX-04 One schedule editor: the card's per-row Edit is the only
+  interval editor (now on all four activity types, with per-type bounds and
+  an inline explanation that saving recomputes next due from the anchor —
+  FR-011); the duplicate Days/Apply editor in Adjust plan was removed and
+  that section became "Correct schedule" (CorrectScheduleControl): direct
+  last-completed/next-due overrides saved exactly as typed, history never
+  changed, Apply disabled with a rendered explanation when unchanged or
+  invalid, and a visible failure message without leaking causes.
+  RED observed 2026-12-14 (plan-section filed failed on the missing module;
+  5 case failures in schedule-card/plant-detail-screen/admin); full suite
+  525 passing afterwards, typecheck and lint clean.
 - [ ] T009 UX-13 Plant cards show the most urgent activity (earliest
   nextDueAt across the schedule, labeled by type), not only watering;
   count of other activities when relevant; no extra dense date rows.

@@ -79,15 +79,15 @@ describe("PlantDetailScreen composition (US3: contracts §1)", () => {
         "Care plan",
         "Manage plant",
         "Care information",
-        "Adjust plan",
+        "Correct schedule",
         "Care history",
       ]),
     );
     const index = (label: string): number => regions.indexOf(label);
     expect(index("Care plan")).toBeLessThan(index("Manage plant"));
     expect(index("Manage plant")).toBeLessThan(index("Care information"));
-    expect(index("Care information")).toBeLessThan(index("Adjust plan"));
-    expect(index("Adjust plan")).toBeLessThan(index("Care history"));
+    expect(index("Care information")).toBeLessThan(index("Correct schedule"));
+    expect(index("Correct schedule")).toBeLessThan(index("Care history"));
 
     // The page title renders exactly once, inside the leading card.
     const titles = document.querySelectorAll('[data-variant="screenTitle"]');
@@ -397,24 +397,30 @@ describe("PlantDetailScreen FR-009 regression guards (US3, contracts §3/§4)", 
     expect(await plantsRepository.get("fern-a")).toBeDefined();
   });
 
-  it("rejects out-of-range interval adjustments (0 and 366)", async () => {
+  it("rejects out-of-range interval adjustments (0 and 366) in the routine editor", async () => {
     await seedPlant();
     render(<PlantDetailScreen plantId="fern-a" />);
     const user = userEvent.setup();
-    const interval = await screen.findByLabelText("Watering interval (days)");
-    const apply = screen.getAllByRole("button", { name: "Apply" })[0]!;
+    // The routine interval editor lives on the card (007 UX-04).
+    await user.click(
+      await screen.findByRole("button", { name: /Edit Watering for/i }),
+    );
+    const interval = await screen.findByLabelText(
+      "Watering entry interval (days)",
+    );
+    const save = screen.getByRole("button", { name: "Save Watering changes" });
 
     await user.clear(interval);
     await user.type(interval, "0");
-    expect(apply).toBeDisabled();
+    expect(save).toBeDisabled();
 
     await user.clear(interval);
     await user.type(interval, "366");
-    expect(apply).toBeDisabled();
+    expect(save).toBeDisabled();
 
     await user.clear(interval);
     await user.type(interval, "10");
-    expect(apply).toBeEnabled();
+    expect(save).toBeEnabled();
   });
 
   it("offers explicit edit/delete affordances on history entries", async () => {

@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { addDays, format, parseISO } from "date-fns";
-import { AdjustPlanControl } from "../../src/components/plant-detail/AdjustPlanControl";
+import { CorrectScheduleControl } from "../../src/components/plant-detail/CorrectScheduleControl";
 import {
   careLogRepository,
   db,
@@ -84,7 +84,7 @@ describe("manual missing activity (003 T040, US3 / FR-017)", () => {
       note: "existing history",
     });
     const collector = activityCollector();
-    render(<AdjustPlanControl plant={wateredPlant} diagnostics={collector} />);
+    render(<CorrectScheduleControl plant={wateredPlant} diagnostics={collector} />);
     const user = userEvent.setup();
 
     await user.selectOptions(screen.getByLabelText(/Add missing activity/i), "fertilizing");
@@ -131,7 +131,7 @@ describe("manual missing activity (003 T040, US3 / FR-017)", () => {
   });
 
   it("offers only the missing activity types so no duplicate can be added", () => {
-    render(<AdjustPlanControl plant={plant} />);
+    render(<CorrectScheduleControl plant={plant} />);
     const picker = screen.getByLabelText(/Add missing activity/i) as HTMLSelectElement;
     const values = Array.from(picker.options).map((option) => option.value);
     // watering is present; fertilizing/repotting exist in the fixture plant —
@@ -141,7 +141,7 @@ describe("manual missing activity (003 T040, US3 / FR-017)", () => {
 
   it("rejects an empty or invalid interval and changes nothing", async () => {
     await plantsRepository.add(wateredPlant);
-    render(<AdjustPlanControl plant={wateredPlant} diagnostics={activityCollector()} />);
+    render(<CorrectScheduleControl plant={wateredPlant} diagnostics={activityCollector()} />);
     const user = userEvent.setup();
     await user.selectOptions(screen.getByLabelText(/Add missing activity/i), "fertilizing");
     expect(screen.getByRole("button", { name: /Add activity/i })).toBeDisabled();
@@ -155,99 +155,179 @@ describe("manual missing activity (003 T040, US3 / FR-017)", () => {
   });
 });
 
-describe("activity-specific interval bounds (007 UX-05)", () => {
+describe("Correct schedule — advanced date corrections (007 UX-04)", () => {
   beforeEach(async () => {
     await db.plants.clear();
     await db.careLog.clear();
   });
 
-  const repottingPlant: PlantRow = {
-    id: "p540",
+  const correctedPlant: PlantRow = {
+    id: "p-correct",
     speciesId: "monstera-deliciosa",
-    displayName: "Fern 540",
+    displayName: "Fern Correct",
     addedAt: "2026-11-01",
     activities: [
       {
-        type: "repotting",
-        intervalDays: 540,
-        lastCompletedAt: null,
-        nextDueAt: "2099-01-01",
+        type: "watering",
+        intervalDays: 7,
+        lastCompletedAt: "2026-12-08",
+        nextDueAt: "2026-12-15",
       },
     ],
   };
 
-  it("keeps a valid generated repotting interval editable and enabled", async () => {
-    await plantsRepository.add(repottingPlant);
-    render(<AdjustPlanControl plant={repottingPlant} />);
-    const input = screen.getByLabelText(/Repotting interval \(days\)/i) as HTMLInputElement;
-    expect(input).toHaveValue(540);
-    // 540 lies inside the generated 180–730 baseline band and must not be
-    // presented as invalid (the pre-007 universal cap did exactly that).
-    expect(screen.getByRole("button", { name: /apply/i })).toBeEnabled();
+  function renderControl(): void {
+    render(<CorrectScheduleControl plant={correctedPlant} />);
+  }
+
+  it("no longer offers a duplicate interval editor — the routine editor lives on the card", () => {
+    renderControl();
+    expect(
+      screen.getByRole("heading", { name: /Correct schedule/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText(/Watering interval \(days\)/i),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Apply" })).not.toBeInTheDocument();
   });
 
-  it("applies a new repotting interval by re-anchoring, history untouched", async () => {
-    await plantsRepository.add(repottingPlant);
-    render(<AdjustPlanControl plant={repottingPlant} />);
+  it("exposes direct date corrections with a clear explanation", () => {
+    renderControl();
+    const last = screen.getByLabelText("Watering last completed date") as HTMLInputElement;
+    expect(last).toHaveValue("2026-12-08");
+    expect(
+      screen.getByLabelText("Watering next due date"),
+    ).toHaveValue("2026-12-15");
+    // The section explains its own intent: literal dates, untouched history.
+    expect(
+      screen.getByText(/saved exactly as entered/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/History records are never changed here/i),
+    ).toBeInTheDocument();
+    // The routine editing path is named for the reader.
+    expect(
+      screen.getByText(/Edit on the plant card/i),
+    ).toBeInTheDocument();
+  });
+
+  it("disables Apply with an explanation while nothing is changed", () => {
+    renderControl();
+    const apply = screen.getByRole("button", { name: "Apply Watering correction" });
+    expect(apply).toBeDisabled();
+    expect(
+      screen.getByText(/already shows these dates/i),
+    ).toBeInTheDocument();
+  });
+
+  it("applies a direct next-due override and changes nothing else", async () => {
+    await plantsRepository.add(correctedPlant);
+    renderControl();
     const user = userEvent.setup();
-    const input = screen.getByLabelText(/Repotting interval \(days\)/i);
-    await user.clear(input);
-    await user.type(input, "520");
-    await user.click(screen.getByRole("button", { name: /apply/i }));
+    await user.clear(screen.getByLabelText("Watering next due date"));
+    await user.type(screen.getByLabelText("Watering next due date"), "2027-01-05");
+    await user.click(
+      screen.getByRole("button", { name: "Apply Watering correction" }),
+    );
 
     const saved = await waitFor(async () => {
-      const row = await plantsRepository.get("p540");
-      if (row === undefined || row.activities[0]!.intervalDays !== 520) {
+      const row = await plantsRepository.get("p-correct");
+      if (row === undefined || row.activities[0]!.nextDueAt !== "2027-01-05") {
         throw new Error("not saved yet");
       }
       return row;
     });
-    expect(saved.activities[0]!.intervalDays).toBe(520);
-    // Recomputed from the same anchor (addedAt — never completed yet), not
-    // from today.
-    expect(saved.activities[0]!.nextDueAt).toBe(
-      format(addDays(parseISO("2026-11-01T12:00:00"), 520), "yyyy-MM-dd"),
+    expect(saved.activities[0]!.lastCompletedAt).toBe("2026-12-08");
+    // An interval correction would re-anchor; an explicit next-due override
+    // is exactly-as-typed (007 UX-04: the two intentions stay separate).
+    expect(saved.activities[0]!.intervalDays).toBe(7);
+    expect(await careLogRepository.byPlant("p-correct")).toHaveLength(0);
+  });
+
+  it("applies a last-completed correction as typed — dates are literal, not recomputed", async () => {
+    await plantsRepository.add(correctedPlant);
+    renderControl();
+    const user = userEvent.setup();
+    await user.clear(screen.getByLabelText("Watering last completed date"));
+    await user.type(screen.getByLabelText("Watering last completed date"), "2026-12-05");
+    // The next due field is left as it shows; no hidden recompute happens.
+    await user.click(
+      screen.getByRole("button", { name: "Apply Watering correction" }),
     );
-    expect((await careLogRepository.byPlant("p540"))).toHaveLength(0);
+
+    const saved = await waitFor(async () => {
+      const row = await plantsRepository.get("p-correct");
+      if (row === undefined || row.activities[0]!.lastCompletedAt !== "2026-12-05") {
+        throw new Error("not saved yet");
+      }
+      return row;
+    });
+    // nextDueAt keeps the shown value; the correction explains the rule
+    // instead of surprising the user with derived dates.
+    expect(saved.activities[0]!.nextDueAt).toBe("2026-12-15");
+    expect((await careLogRepository.byPlant("p-correct"))).toHaveLength(0);
   });
 
-  it("accepts 730 as the repotting maximum and explains the range when exceeded", async () => {
-    await plantsRepository.add(repottingPlant);
-    render(<AdjustPlanControl plant={repottingPlant} />);
+  it("clears last completed when the field is left blank", async () => {
+    await plantsRepository.add(correctedPlant);
+    renderControl();
     const user = userEvent.setup();
-    const input = screen.getByLabelText(/Repotting interval \(days\)/i);
-    await user.clear(input);
-    await user.type(input, "730");
-    expect(screen.getByRole("button", { name: /apply/i })).toBeEnabled();
-
-    await user.clear(input);
-    await user.type(input, "731");
-    expect(screen.getByRole("button", { name: /apply/i })).toBeDisabled();
-    expect(
-      screen.getByText(/Valid range: 1–730 days for repotting/i),
-    ).toBeInTheDocument();
-    expect(repottingPlant.activities[0]!.intervalDays).toBe(540);
+    await user.clear(screen.getByLabelText("Watering last completed date"));
+    await user.click(
+      screen.getByRole("button", { name: "Apply Watering correction" }),
+    );
+    const saved = await waitFor(async () => {
+      const row = await plantsRepository.get("p-correct");
+      if (row === undefined || row.activities[0]!.lastCompletedAt !== null) {
+        throw new Error("not saved yet");
+      }
+      return row;
+    });
+    expect(saved.activities[0]!.nextDueAt).toBe("2026-12-15");
   });
 
-  it("keeps watering within one year: 366 is rejected with its own range", async () => {
-    const wateringPlant: PlantRow = {
-      id: "p365",
-      speciesId: null,
-      displayName: "Fern 365",
-      addedAt: "2026-11-01",
-      activities: [
-        { type: "watering", intervalDays: 7, lastCompletedAt: null, nextDueAt: "2099-01-01" },
-      ],
-    };
-    await plantsRepository.add(wateringPlant);
-    render(<AdjustPlanControl plant={wateringPlant} />);
+  it("blocks impossible dates and explains the expected form", async () => {
+    renderControl();
     const user = userEvent.setup();
-    const input = screen.getByLabelText(/Watering interval \(days\)/i);
-    await user.clear(input);
-    await user.type(input, "366");
-    expect(screen.getByRole("button", { name: /apply/i })).toBeDisabled();
+    await user.clear(screen.getByLabelText("Watering last completed date"));
+    await user.type(screen.getByLabelText("Watering last completed date"), "2026-02-30");
     expect(
-      screen.getByText(/Valid range: 1–365 days for watering/i),
+      screen.getByRole("button", { name: "Apply Watering correction" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByText(/Enter real dates as YYYY-MM-DD/i),
     ).toBeInTheDocument();
+
+    // A real calendar date re-enables the correction.
+    await user.clear(screen.getByLabelText("Watering last completed date"));
+    await user.type(screen.getByLabelText("Watering last completed date"), "2026-12-05");
+    expect(
+      screen.getByRole("button", { name: "Apply Watering correction" }),
+    ).toBeEnabled();
+  });
+
+  it("reports a failed save without leaking the cause", async () => {
+    await plantsRepository.add(correctedPlant);
+    renderControl();
+    const spy = vi
+      .spyOn(plantsRepository, "update")
+      .mockRejectedValueOnce(new Error("quota exceeded at /var/db"));
+    try {
+      const user = userEvent.setup();
+      await user.clear(screen.getByLabelText("Watering last completed date"));
+      await user.type(screen.getByLabelText("Watering last completed date"), "2026-12-05");
+      await user.click(
+        screen.getByRole("button", { name: "Apply Watering correction" }),
+      );
+      expect(
+        await screen.findByText(/Could not save the correction/i),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/quota exceeded/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/\/var\/db/)).not.toBeInTheDocument();
+      // The schedule is unchanged.
+      expect(await plantsRepository.get("p-correct")).toEqual(correctedPlant);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

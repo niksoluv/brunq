@@ -71,6 +71,26 @@ export function dueState(state: ActivityState, today: ISODate): DueState {
 }
 
 /**
+ * The collection-card activity (007 UX-13): the plant's most urgent task —
+ * the earliest next-due across the schedule (an earlier overdue date ranks
+ * before "today"), with same-date ties broken by stable type order so the
+ * same state always sorts the same way. Returns null for an empty schedule.
+ */
+export function mostUrgentActivity(
+  activities: ActivityState[],
+): ActivityState | null {
+  if (activities.length === 0) return null;
+  return activities.reduce((best, candidate) => {
+    const byDate = candidate.nextDueAt.localeCompare(best.nextDueAt);
+    if (byDate < 0) return candidate;
+    if (byDate === 0 && candidate.type.localeCompare(best.type) < 0) {
+      return candidate;
+    }
+    return best;
+  });
+}
+
+/**
  * Derives the initial care plan for a plant:
  * - watering is always present (FR-003);
  * - fertilizing/repotting appear when the baseline provides an interval;

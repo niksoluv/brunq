@@ -72,9 +72,21 @@ tests (perenual adapter/mapping, paused T013→T014) are excluded from the
   RED observed 2026-12-14 (plan-section filed failed on the missing module;
   5 case failures in schedule-card/plant-detail-screen/admin); full suite
   525 passing afterwards, typecheck and lint clean.
-- [ ] T009 UX-13 Plant cards show the most urgent activity (earliest
+- [x] T009 UX-13 Plant cards show the most urgent activity (earliest
   nextDueAt across the schedule, labeled by type), not only watering;
   count of other activities when relevant; no extra dense date rows.
+  RED observed 2026-12-14: 7 intended failures (4 unit cases for the new
+  pure `mostUrgentActivity` + 3 plant-list cases) with 28 sibling cases
+  green. GREEN: domain helper (earliest cross-type win, overdue-over-today,
+  stable same-date tie order, null for empty) and the card line rendered
+  from the winner ("Fertilizing: 2026-12-13 · 1 more due") with its
+  due-state pill; single-activity plants keep "Watering: {date}" with no
+  count.
+  Stabilization in the same step: the full suite intermittently starved the
+  enrichment screen's live-query chain past every wait (7 forks on an
+  8-core machine); `vitest.config.ts` caps forks at 4 and the one affected
+  test gets a typed 8s waitFor. Verified: full suite 6/532 on five
+  consecutive runs (the intentional 006 RED only); typecheck + lint clean.
 - [ ] T010 UX-09 + UX-10 First-run CTA: "Add your first plant" primary action
   on Today's empty state; backup guidance deferred until data exists.
   Selected-species: search collapses to a summary card with **Change**,

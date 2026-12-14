@@ -117,9 +117,13 @@ describe("PlantDetailScreen composition (US3: contracts §1)", () => {
     await settingsRepository.update({ enrichmentEnabled: true });
     render(<PlantDetailScreen plantId="fern-a" />);
 
-    const retry = await screen.findByRole("button", {
-      name: /Try matching again/i,
-    });
+    // The live-query chain can run slow under full-suite parallel load, so
+    // this test waits longer rather than flaking (007 stabilization). It
+    // only asserts presence, so the generous budget is safe.
+    const retry = await waitFor(
+      () => screen.getByRole("button", { name: /Try matching again/i }),
+      { timeout: 8000 },
+    );
     // Treatment-only restyle: the control is the design-layer Button atom.
     expect(retry).toHaveClass("MuiButton-root");
   });

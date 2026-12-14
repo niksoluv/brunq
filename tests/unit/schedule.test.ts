@@ -227,6 +227,44 @@ describe("undoCompleteActivity (007 UX-07)", () => {
   });
 });
 
+/**
+ * 007 UX-13: the collection-card activity — the plant's most urgent task.
+ * Dynamic import so the RED run fails only these cases.
+ */
+describe("mostUrgentActivity (007 UX-13)", () => {
+  it("picks the earliest next-due across types (an earlier overdue beats today)", async () => {
+    const { mostUrgentActivity } = await import("../../src/domain/schedule");
+    const winner = mostUrgentActivity([
+      { type: "watering", intervalDays: 7, lastCompletedAt: null, nextDueAt: "2026-12-20" },
+      { type: "repotting", intervalDays: 540, lastCompletedAt: null, nextDueAt: "2026-12-10" },
+    ]);
+    expect(winner?.type).toBe("repotting");
+  });
+
+  it("prefers an overdue task over one merely due today", async () => {
+    const { mostUrgentActivity } = await import("../../src/domain/schedule");
+    const winner = mostUrgentActivity([
+      { type: "watering", intervalDays: 7, lastCompletedAt: null, nextDueAt: "2026-12-14" },
+      { type: "fertilizing", intervalDays: 30, lastCompletedAt: null, nextDueAt: "2026-12-12" },
+    ]);
+    expect(winner?.type).toBe("fertilizing");
+  });
+
+  it("breaks same-date ties by stable type order", async () => {
+    const { mostUrgentActivity } = await import("../../src/domain/schedule");
+    const winner = mostUrgentActivity([
+      { type: "watering", intervalDays: 7, lastCompletedAt: null, nextDueAt: "2026-12-14" },
+      { type: "fertilizing", intervalDays: 30, lastCompletedAt: null, nextDueAt: "2026-12-14" },
+    ]);
+    expect(winner?.type).toBe("fertilizing");
+  });
+
+  it("returns null for an empty schedule", async () => {
+    const { mostUrgentActivity } = await import("../../src/domain/schedule");
+    expect(mostUrgentActivity([])).toBeNull();
+  });
+});
+
 describe("isValidISODate (entry editing validation)", () => {
   it("accepts real calendar dates in YYYY-MM-DD form", () => {
     expect(isValidISODate("2026-12-10")).toBe(true);

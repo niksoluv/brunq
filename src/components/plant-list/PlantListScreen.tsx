@@ -7,8 +7,9 @@ import {
   type SpeciesRow,
 } from "../../data/repositories";
 import { loadPerenualImage } from "../../services/perenual-match";
-import { dueState, todayISO } from "../../domain/schedule";
+import { mostUrgentActivity, dueState, todayISO } from "../../domain/schedule";
 import {
+  ACTIVITY_LABEL,
   DUE_STATE_LABEL,
   plantTitle,
   speciesLabel,
@@ -92,13 +93,22 @@ function PlantCard(props: { row: PlantListRow }): React.ReactElement {
   // plant, the thumbnail's accessible name (FR-004).
   const title = plantTitle(plant);
   const today = todayISO();
-  const nextWatering = plant.activities.find((a) => a.type === "watering");
+  // 007 UX-13: the card leads with the plant's MOST URGENT activity — the
+  // earliest next-due across the schedule — not always watering; anything
+  // else that needs attention now is counted on the same line, never as a
+  // second dense date row.
+  const urgent = mostUrgentActivity(plant.activities);
   const badge =
-    nextWatering !== undefined
-      ? DUE_STATE_LABEL[dueState(nextWatering, today)]
-      : undefined;
+    urgent !== null ? DUE_STATE_LABEL[dueState(urgent, today)] : undefined;
   const badgeState =
-    nextWatering !== undefined ? dueState(nextWatering, today) : undefined;
+    urgent !== null ? dueState(urgent, today) : undefined;
+  const othersDue =
+    urgent !== null
+      ? plant.activities.filter(
+          (activity) =>
+            activity !== urgent && dueState(activity, today) !== "upcoming",
+        ).length
+      : 0;
 
   return (
     <Card>
@@ -129,12 +139,13 @@ function PlantCard(props: { row: PlantListRow }): React.ReactElement {
             <Typography variant="muted">
               {speciesLabel(plant, props.row.species)}
             </Typography>
-            {nextWatering !== undefined && badge !== undefined ? (
+            {urgent !== null && badge !== undefined ? (
               // 007 UX-16: the Chip renders a div — never nest it in a
               // paragraph Typography; this muted line is a block wrapper.
               <div>
                 <StatusPill state={badgeState!} label={badge} />{" "}
-                Next watering: {nextWatering.nextDueAt}
+                {ACTIVITY_LABEL[urgent.type]}: {urgent.nextDueAt}
+                {othersDue > 0 ? ` · ${othersDue} more due` : ""}
               </div>
             ) : null}
             {props.row.image !== undefined ? (

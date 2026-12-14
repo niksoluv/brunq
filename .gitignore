@@ -22,3 +22,6 @@ Thumbs.db
 # agent/scaffolding private artifacts
 .claude/
 tmp/
+
+# Local UI/UX review findings and captures
+design-review/

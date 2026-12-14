@@ -115,6 +115,7 @@ export function HistorySection(props: {
                     id={`history-note-${entry.id}`}
                     label="Note"
                     value={draftNote}
+                    maxLength={500}
                     inputAriaLabel="Note"
                     onChange={setDraftNote}
                   />

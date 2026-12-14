@@ -20,7 +20,7 @@ import {
   type PlantRow,
   type SpeciesRow,
 } from "./repositories";
-import { anchorOf, nextDueAt } from "../domain/schedule";
+import { anchorOf, isValidISODate, nextDueAt } from "../domain/schedule";
 import {
   emitEnrichmentDiagnostics,
   type EnrichmentDiagnostics,
@@ -31,9 +31,21 @@ export const BACKUP_FORMAT = "brunq2.0-backup";
 /** Backup Document v2 (data-model §5): export writes 2, import accepts 1|2. */
 export const BACKUP_VERSION = 2;
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 const ACTIVITY_TYPES: ActivityType[] = ["watering", "fertilizing", "repotting", "humidity"];
+
+/** Availability budgets for untrusted backups (006); never silently truncate. */
+export const MAX_BACKUP_BYTES = 10 * 1024 * 1024;
+const MAX_BACKUP_PLANTS = 1_000;
+const MAX_BACKUP_EXTERNAL_SPECIES = 1_000;
+const MAX_BACKUP_LOGS_PER_PLANT = 10_000;
+const MAX_BACKUP_TOTAL_LOGS = 50_000;
+const MAX_BACKUP_ID_LENGTH = 128;
+const MAX_BACKUP_EXTERNAL_NAME_LENGTH = 200;
+const MAX_BACKUP_ALIASES = 50;
+const MAX_BACKUP_SOURCE_NOTE_LENGTH = 1_000;
+const MAX_BACKUP_EXPORTED_AT_LENGTH = 64;
+const MAX_BACKUP_NOTE_LENGTH = 500;
 
 export interface BackupActivity {
   type: ActivityType;
@@ -99,12 +111,12 @@ function toBackupExternalSpecies(row: SpeciesRow): BackupExternalSpecies {
   const expectedId = `perenual:${selectedPerenualId}`;
   if (
     typeof selectedPerenualId !== "number" ||
-    !Number.isInteger(selectedPerenualId) ||
+    !Number.isSafeInteger(selectedPerenualId) ||
     selectedPerenualId < 1 ||
     row.id !== expectedId
   ) {
     throw new Error(
-      `Cannot export external species ${row.id}: its retained Perenual id is missing or does not match the local id.`,
+      `Cannot export external species ${row.id}: its retained Perenual id must be a positive safe integer matching the local id.`,
     );
   }
   if (row.baselineOrigin === "perenual" || row.baselineOrigin === "generic") {
@@ -186,9 +198,11 @@ export async function exportCollection(): Promise<BackupDocument> {
   };
 }
 
-/** A local id of the external-only form `perenual:<positive integer>`. */
+/** Any provider-namespaced reference must resolve to a validated definition.
+ *  Recognizing the prefix (rather than only digits) ensures malformed or unsafe
+ *  identities are rejected instead of silently degrading to species-unknown. */
 function isExternalOnlyReference(speciesId: string): boolean {
-  return /^perenual:\d+$/.test(speciesId);
+  return speciesId.startsWith("perenual:");
 }
 
 export function backupToJson(document: BackupDocument): string {
@@ -218,24 +232,32 @@ export function validateBackup(raw: unknown): ImportValidation {
   }
   const doc = raw as Record<string, unknown>;
   if (doc.format !== BACKUP_FORMAT) {
-    return { ok: false, error: `format: expected "${BACKUP_FORMAT}", got ${JSON.stringify(doc.format)}.` };
+    return { ok: false, error: `format: expected "${BACKUP_FORMAT}".` };
   }
   // v2 import (data-model §5) accepts BOTH 1 and 2; anything else is rejected.
   if (doc.version !== 1 && doc.version !== 2) {
-    return { ok: false, error: `version: expected 1 or 2, got ${JSON.stringify(doc.version)}.` };
+    return { ok: false, error: "version: expected 1 or 2." };
   }
-  if (typeof doc.exportedAt !== "string" || !ISO_DATETIME.test(doc.exportedAt)) {
-    return { ok: false, error: "exportedAt: not an ISO datetime string." };
+  if (
+    typeof doc.exportedAt !== "string" ||
+    doc.exportedAt.length > MAX_BACKUP_EXPORTED_AT_LENGTH ||
+    !ISO_DATETIME.test(doc.exportedAt)
+  ) {
+    return { ok: false, error: "exportedAt: not a bounded ISO datetime string." };
   }
   if (!Array.isArray(doc.plants)) {
     return { ok: false, error: "plants: expected an array." };
   }
+  if (doc.plants.length > MAX_BACKUP_PLANTS) {
+    return { ok: false, error: `plants: at most ${MAX_BACKUP_PLANTS} plants are allowed.` };
+  }
 
   const seenLogIds = new Set<string>();
+  const seenPlantIds = new Set<string>();
   const backupPlants: BackupPlant[] = [];
 
   for (let index = 0; index < doc.plants.length; index++) {
-    const parsed = parsePlant(doc.plants[index], index, seenLogIds);
+    const parsed = parsePlant(doc.plants[index], index, seenLogIds, seenPlantIds);
     if (typeof parsed === "string") {
       return { ok: false, error: parsed };
     }
@@ -249,6 +271,12 @@ export function validateBackup(raw: unknown): ImportValidation {
   if (doc.version === 2) {
     if (!Array.isArray(doc.externalSpecies)) {
       return { ok: false, error: "externalSpecies: expected an array for a version 2 backup." };
+    }
+    if (doc.externalSpecies.length > MAX_BACKUP_EXTERNAL_SPECIES) {
+      return {
+        ok: false,
+        error: `externalSpecies: at most ${MAX_BACKUP_EXTERNAL_SPECIES} definitions are allowed.`,
+      };
     }
     const seenExternalIds = new Set<string>();
     for (let index = 0; index < doc.externalSpecies.length; index++) {
@@ -303,10 +331,10 @@ function parseExternalSpecies(
   const selectedPerenualId = entry.selectedPerenualId;
   if (
     typeof selectedPerenualId !== "number" ||
-    !Number.isInteger(selectedPerenualId) ||
+    !Number.isSafeInteger(selectedPerenualId) ||
     selectedPerenualId < 1
   ) {
-    return `${field("selectedPerenualId")}: must be a positive integer.`;
+    return `${field("selectedPerenualId")}: must be a positive safe integer.`;
   }
   if (typeof entry.id !== "string" || entry.id !== `perenual:${selectedPerenualId}`) {
     return `${field("id")}: must be "perenual:${selectedPerenualId}", matching selectedPerenualId.`;
@@ -315,14 +343,30 @@ function parseExternalSpecies(
     return `${field("id")}: external species definitions must be unique within the document.`;
   }
   seenExternalIds.add(entry.id);
-  if (typeof entry.commonName !== "string" || entry.commonName.trim().length === 0) {
-    return `${field("commonName")}: must be a non-empty string.`;
+  if (
+    typeof entry.commonName !== "string" ||
+    entry.commonName.trim().length === 0 ||
+    entry.commonName.length > MAX_BACKUP_EXTERNAL_NAME_LENGTH
+  ) {
+    return `${field("commonName")}: must be a non-empty string of at most ${MAX_BACKUP_EXTERNAL_NAME_LENGTH} characters.`;
   }
-  if (typeof entry.botanicalName !== "string" || entry.botanicalName.trim().length === 0) {
-    return `${field("botanicalName")}: must be a non-empty string.`;
+  if (
+    typeof entry.botanicalName !== "string" ||
+    entry.botanicalName.trim().length === 0 ||
+    entry.botanicalName.length > MAX_BACKUP_EXTERNAL_NAME_LENGTH
+  ) {
+    return `${field("botanicalName")}: must be a non-empty string of at most ${MAX_BACKUP_EXTERNAL_NAME_LENGTH} characters.`;
   }
-  if (!Array.isArray(entry.aliases) || entry.aliases.some((alias) => typeof alias !== "string")) {
-    return `${field("aliases")}: must be a string array (possibly empty).`;
+  if (
+    !Array.isArray(entry.aliases) ||
+    entry.aliases.length > MAX_BACKUP_ALIASES ||
+    entry.aliases.some(
+      (alias) =>
+        typeof alias !== "string" ||
+        alias.length > MAX_BACKUP_EXTERNAL_NAME_LENGTH,
+    )
+  ) {
+    return `${field("aliases")}: must contain at most ${MAX_BACKUP_ALIASES} strings of ${MAX_BACKUP_EXTERNAL_NAME_LENGTH} characters each.`;
   }
   // careBaseline keeps its existing constraints; the watering interval must
   // be an exact integer 1–120, fertilizing 7–365, repotting 180–730, and
@@ -362,8 +406,12 @@ function parseExternalSpecies(
   if (entry.baselineOrigin !== "perenual" && entry.baselineOrigin !== "generic") {
     return `${field("baselineOrigin")}: must be "perenual" or "generic" for an external-only record.`;
   }
-  if (typeof entry.sourceNote !== "string" || entry.sourceNote.trim().length === 0) {
-    return `${field("sourceNote")}: must be a non-empty public source note.`;
+  if (
+    typeof entry.sourceNote !== "string" ||
+    entry.sourceNote.trim().length === 0 ||
+    entry.sourceNote.length > MAX_BACKUP_SOURCE_NOTE_LENGTH
+  ) {
+    return `${field("sourceNote")}: must be a non-empty public source note of at most ${MAX_BACKUP_SOURCE_NOTE_LENGTH} characters.`;
   }
   if (entry.catalogOrigin !== "perenual") {
     return `${field("catalogOrigin")}: must be "perenual".`;
@@ -404,6 +452,7 @@ function parsePlant(
   rawPlant: unknown,
   index: number,
   seenLogIds: Set<string>,
+  seenPlantIds: Set<string>,
 ): BackupPlant | string {
   if (typeof rawPlant !== "object" || rawPlant === null) {
     return `plants[${index}]: expected an object.`;
@@ -411,15 +460,29 @@ function parsePlant(
   const plant = rawPlant as Record<string, unknown>;
   const field = (name: string): string => `plants[${index}].${name}`;
 
-  if (typeof plant.id !== "string" || plant.id.length === 0) {
-    return `${field("id")}: must be a non-empty string.`;
+  if (
+    typeof plant.id !== "string" ||
+    plant.id.length === 0 ||
+    plant.id.length > MAX_BACKUP_ID_LENGTH
+  ) {
+    return `${field("id")}: must be a non-empty string of at most ${MAX_BACKUP_ID_LENGTH} characters.`;
   }
-  if (plant.speciesId !== null && (typeof plant.speciesId !== "string" || plant.speciesId.length === 0)) {
-    return `${field("speciesId")}: must be null or a species slug string.`;
+  if (seenPlantIds.has(plant.id)) {
+    return `${field("id")}: plant ids must be unique within the document.`;
   }
-  if (typeof plant.addedAt !== "string" || !ISO_DATE.test(plant.addedAt)) {
-    return `${field("addedAt")}: must be an ISO date "YYYY-MM-DD".`;
+  seenPlantIds.add(plant.id);
+  if (
+    plant.speciesId !== null &&
+    (typeof plant.speciesId !== "string" ||
+      plant.speciesId.length === 0 ||
+      plant.speciesId.length > MAX_BACKUP_ID_LENGTH)
+  ) {
+    return `${field("speciesId")}: must be null or a bounded species slug string.`;
   }
+  if (typeof plant.addedAt !== "string" || !isValidISODate(plant.addedAt)) {
+    return `${field("addedAt")}: must be a real ISO date "YYYY-MM-DD".`;
+  }
+  const addedAt = plant.addedAt;
   if (plant.displayName !== undefined && (typeof plant.displayName !== "string" || plant.displayName.length > 60)) {
     return `${field("displayName")}: must be a string of at most 60 characters.`;
   }
@@ -429,14 +492,41 @@ function parsePlant(
   if (!Array.isArray(plant.activities)) {
     return `${field("activities")}: expected an array.`;
   }
+  if (
+    plant.activities.length < 1 ||
+    plant.activities.length > ACTIVITY_TYPES.length
+  ) {
+    return `${field("activities")}: expected between 1 and ${ACTIVITY_TYPES.length} activities.`;
+  }
   const activities: BackupActivity[] = [];
+  const activityTypes = new Set<ActivityType>();
   for (let a = 0; a < plant.activities.length; a++) {
-    const parsedActivity = parseActivity(plant.activities[a], `${field(`activities[${a}]`)}`);
+    const activityField = field(`activities[${a}]`);
+    const parsedActivity = parseActivity(plant.activities[a], activityField);
     if (parsedActivity !== null) return parsedActivity;
-    activities.push(plant.activities[a] as BackupActivity);
+    const activity = plant.activities[a] as BackupActivity;
+    if (activityTypes.has(activity.type)) {
+      return `${activityField}.type: activity types must be unique per plant.`;
+    }
+    activityTypes.add(activity.type);
+    try {
+      const recomputed = nextDueAt(anchorOf(activity, addedAt), activity.intervalDays);
+      if (!isValidISODate(recomputed)) {
+        return `${activityField}.intervalDays: produces an unsupported due date.`;
+      }
+    } catch {
+      return `${activityField}.intervalDays: produces an unsupported due date.`;
+    }
+    activities.push(activity);
+  }
+  if (activityTypes.has("watering") === false) {
+    return `${field("activities")}: exactly one watering activity is required.`;
   }
   if (!Array.isArray(plant.logEntries)) {
     return `${field("logEntries")}: expected an array.`;
+  }
+  if (plant.logEntries.length > MAX_BACKUP_LOGS_PER_PLANT) {
+    return `${field("logEntries")}: at most ${MAX_BACKUP_LOGS_PER_PLANT} entries are allowed per plant.`;
   }
   const logEntries: NonNullable<BackupPlant["logEntries"]> = [];
   for (let l = 0; l < plant.logEntries.length; l++) {
@@ -449,7 +539,7 @@ function parsePlant(
     speciesId: plant.speciesId as string | null,
     ...(typeof plant.displayName === "string" ? { displayName: plant.displayName } : {}),
     ...(typeof plant.location === "string" ? { location: plant.location } : {}),
-    addedAt: plant.addedAt,
+    addedAt,
     activities,
     logEntries,
   };
@@ -466,16 +556,19 @@ function parseActivity(raw: unknown, field: string): string | null {
   }
   if (
     typeof activity.intervalDays !== "number" ||
-    !Number.isInteger(activity.intervalDays) ||
+    !Number.isSafeInteger(activity.intervalDays) ||
     activity.intervalDays < 1
   ) {
-    return `${field}.intervalDays: must be an integer ≥ 1.`;
+    return `${field}.intervalDays: must be a safe integer ≥ 1.`;
   }
-  if (activity.lastCompletedAt !== null && (typeof activity.lastCompletedAt !== "string" || !ISO_DATE.test(activity.lastCompletedAt))) {
-    return `${field}.lastCompletedAt: must be null or an ISO date.`;
+  if (
+    activity.lastCompletedAt !== null &&
+    (typeof activity.lastCompletedAt !== "string" || !isValidISODate(activity.lastCompletedAt))
+  ) {
+    return `${field}.lastCompletedAt: must be null or a real ISO date.`;
   }
-  if (typeof activity.nextDueAt !== "string" || !ISO_DATE.test(activity.nextDueAt)) {
-    return `${field}.nextDueAt: must be an ISO date.`;
+  if (typeof activity.nextDueAt !== "string" || !isValidISODate(activity.nextDueAt)) {
+    return `${field}.nextDueAt: must be a real ISO date.`;
   }
   return null;
 }
@@ -484,23 +577,34 @@ function parseLogEntry(
   raw: unknown,
   field: string,
   seenLogIds: Set<string>,
-): { id: string; type: ActivityType; completedAt: string; note?: string } | string {  if (typeof raw !== "object" || raw === null) return `${field}: expected an object.`;
+): { id: string; type: ActivityType; completedAt: string; note?: string } | string {
+  if (typeof raw !== "object" || raw === null) return `${field}: expected an object.`;
   const entry = raw as Record<string, unknown>;
-  if (typeof entry.id !== "string" || entry.id.length === 0) {
-    return `${field}.id: must be a non-empty string.`;
+  if (
+    typeof entry.id !== "string" ||
+    entry.id.length === 0 ||
+    entry.id.length > MAX_BACKUP_ID_LENGTH
+  ) {
+    return `${field}.id: must be a non-empty string of at most ${MAX_BACKUP_ID_LENGTH} characters.`;
   }
   if (seenLogIds.has(entry.id)) {
     return `${field}.id: log entries must be unique within the document.`;
+  }
+  if (seenLogIds.size >= MAX_BACKUP_TOTAL_LOGS) {
+    return `${field}.id: the document exceeds the ${MAX_BACKUP_TOTAL_LOGS}-entry limit.`;
   }
   seenLogIds.add(entry.id);
   if (typeof entry.type !== "string" || !ACTIVITY_TYPES.includes(entry.type as ActivityType)) {
     return `${field}.type: unknown activity type.`;
   }
-  if (typeof entry.completedAt !== "string" || !ISO_DATE.test(entry.completedAt)) {
-    return `${field}.completedAt: must be an ISO date.`;
+  if (typeof entry.completedAt !== "string" || !isValidISODate(entry.completedAt)) {
+    return `${field}.completedAt: must be a real ISO date.`;
   }
-  if (entry.note !== undefined && typeof entry.note !== "string") {
-    return `${field}.note: must be a string or omitted.`;
+  if (
+    entry.note !== undefined &&
+    (typeof entry.note !== "string" || entry.note.length > MAX_BACKUP_NOTE_LENGTH)
+  ) {
+    return `${field}.note: must be a string of at most ${MAX_BACKUP_NOTE_LENGTH} characters or omitted.`;
   }
   return {
     id: entry.id,
@@ -512,14 +616,16 @@ function parseLogEntry(
 
 /** Human entry point: validate from a JSON string with safe errors. */
 export function validateBackupJson(text: string): ImportValidation {
+  // Blob uses the same UTF-8 byte semantics as a selected backup File. The
+  // guard runs before JSON.parse so oversized input cannot allocate an AST.
+  if (new Blob([text]).size > MAX_BACKUP_BYTES) {
+    return { ok: false, error: "Backup exceeds the 10 MiB size limit." };
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(text) as unknown;
-  } catch (error: unknown) {
-    return {
-      ok: false,
-      error: `Not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
-    };
+  } catch {
+    return { ok: false, error: "Not valid JSON." };
   }
   return validateBackup(parsed);
 }

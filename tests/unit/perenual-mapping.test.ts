@@ -138,6 +138,79 @@ describe("parseSpeciesListPage (data-model §2 ExternalSpeciesSummary)", () => {
   });
 });
 
+describe("security bounds (006)", () => {
+  const listItem = speciesListPageOne.data[0]!;
+  const listWith = (data: unknown[]): unknown => ({
+    current_page: 1,
+    last_page: 1,
+    total: data.length,
+    data,
+  });
+
+  it("rejects unsafe counts and incoherent pagination", () => {
+    for (const envelope of [
+      { ...speciesListPageOne, current_page: 2, last_page: 1 },
+      { ...speciesListPageOne, current_page: 1, last_page: 0 },
+      { ...speciesListPageOne, last_page: Number.MAX_SAFE_INTEGER + 1 },
+      { ...speciesListPageOne, total: Number.MAX_SAFE_INTEGER + 1 },
+    ]) {
+      expect(() => parseSpeciesListPage(envelope)).toThrow();
+    }
+    expect(() =>
+      parseCareGuidePage({ ...careGuideEmpty, current_page: 2, last_page: 1 }, 101),
+    ).toThrow();
+  });
+
+  it("caps species-list results before returning them", () => {
+    expect(() =>
+      parseSpeciesListPage(listWith(Array.from({ length: 1001 }, () => listItem))),
+    ).toThrow(/1,000|1000/);
+  });
+
+  it("bounds common, scientific, and alternate names", () => {
+    for (const mutation of [
+      { common_name: "c".repeat(201) },
+      { scientific_name: Array.from({ length: 51 }, (_, index) => `Species ${index}`) },
+      { other_name: Array.from({ length: 51 }, (_, index) => `Alias ${index}`) },
+      { scientific_name: ["s".repeat(201)] },
+      { other_name: ["a".repeat(201)] },
+    ]) {
+      expect(() => parseSpeciesListPage(listWith([{ ...listItem, ...mutation }]))).toThrow();
+    }
+
+    const boundary = parseSpeciesListPage(listWith([{
+      ...listItem,
+      common_name: "c".repeat(200),
+      scientific_name: Array.from({ length: 50 }, (_, index) => `Species ${index}`),
+      other_name: Array.from({ length: 50 }, (_, index) => `Alias ${index}`),
+    }]));
+    expect(boundary.results).toHaveLength(1);
+    expect(boundary.results[0]!.scientificNames).toHaveLength(50);
+    expect(boundary.results[0]!.otherNames).toHaveLength(50);
+  });
+
+  it("rejects unsafe species identities in details and guides", () => {
+    const unsafe = Number.MAX_SAFE_INTEGER + 1;
+    expect(() =>
+      parseSpeciesListPage(listWith([{ ...listItem, id: unsafe }])),
+    ).toThrow(/safe integer/i);
+    expect(() => mapSpeciesDetails({ ...speciesDetailsFull, id: unsafe }, unsafe)).toThrow(
+      /safe integer/i,
+    );
+    const guideItem = careGuidePageOne.data[0]!;
+    expect(() =>
+      parseCareGuidePage(
+        {
+          ...careGuidePageOne,
+          last_page: 1,
+          data: [{ ...guideItem, species_id: unsafe }],
+        },
+        unsafe,
+      ),
+    ).toThrow(/safe integer/i);
+  });
+});
+
 describe("mapSpeciesDetails (data-model §3 PerenualSpeciesDetails)", () => {
   it("maps full details including the exact day benchmark (7 days)", () => {
     // toEqual pins the key set: images and unknown fields stay dropped.

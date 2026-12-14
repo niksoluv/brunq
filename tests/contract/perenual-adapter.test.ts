@@ -32,6 +32,7 @@ function responseStub(
     ok: status >= 200 && status < 300,
     status,
     json: jsonResult,
+    text: () => jsonResult().then((body) => JSON.stringify(body)),
   } as unknown as Response;
 }
 
@@ -179,6 +180,31 @@ describe("routes and queries (contract: fixed HTTPS requests)", () => {
     expect(guides).toEqual([]);
     expect(calls).toHaveLength(1);
   });
+
+  it("uses no-store, no-redirect, no-credentials, and no-referrer on every operation", async () => {
+    const { calls, fetch } = stubFetch((url) => {
+      const path = new URL(url).pathname;
+      if (path === GUIDE_PATH) return okJson(fixtures.careGuideEmpty);
+      if (path.includes("/details/")) return okJson(fixtures.speciesDetailsFull);
+      return okJson(fixtures.speciesListPageOne);
+    });
+    const client = createPerenualClient({ fetch });
+    await client.validateCredential(fixtures.SENTINEL_CREDENTIAL);
+    await client.searchSpecies(fixtures.SENTINEL_CREDENTIAL, "starbloom");
+    await client.getSpeciesDetails(fixtures.SENTINEL_CREDENTIAL, 101);
+    await client.getCareGuides(fixtures.SENTINEL_CREDENTIAL, 101);
+
+    expect(calls).toHaveLength(4);
+    for (const call of calls) {
+      expect(call.init).toMatchObject({
+        method: "GET",
+        cache: "no-store",
+        redirect: "error",
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+      });
+    }
+  });
 });
 
 /* ------------------------------------------------------------------ */
@@ -218,6 +244,29 @@ describe("pre-request guards (contract: no request without a credential)", () =>
       ),
     ).toMatchObject({ code: "badRequest" });
     expect(calls).toHaveLength(0);
+  });
+
+  it("rejects unsafe species ids without making a request", async () => {
+    let requestCount = 0;
+    const client = createPerenualClient({
+      fetch: () => {
+        requestCount += 1;
+        return Promise.reject(new Error("unsafe id reached the transport"));
+      },
+    });
+    for (const externalId of [Number.MAX_SAFE_INTEGER + 1, 1e21]) {
+      expect(
+        await rejectionOf(() =>
+          client.getSpeciesDetails(fixtures.SENTINEL_CREDENTIAL, externalId),
+        ),
+      ).toMatchObject({ code: "badRequest", operation: "getSpeciesDetails" });
+      expect(
+        await rejectionOf(() =>
+          client.getCareGuides(fixtures.SENTINEL_CREDENTIAL, externalId),
+        ),
+      ).toMatchObject({ code: "badRequest", operation: "getCareGuides" });
+    }
+    expect(requestCount).toBe(0);
   });
 });
 

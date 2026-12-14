@@ -49,6 +49,7 @@ describe("HistorySection editing (follow-up request)", () => {
 
     const date = screen.getByLabelText("Completion date");
     const note = screen.getByLabelText("Note");
+    expect(note).toHaveAttribute("maxlength", "500");
     await user.clear(date);
     await user.type(date, "2026-11-25");
     await user.clear(note);

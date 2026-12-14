@@ -14,6 +14,7 @@ import { PerenualError } from "../../services/perenual";
 import {
   downloadBackup,
   exportCollection,
+  MAX_BACKUP_BYTES,
   importBackup,
   validateBackupJson,
   type BackupDocument,
@@ -76,6 +77,12 @@ export function SettingsScreen(props: {
 
   const onFilePicked = async (file: File): Promise<void> => {
     setImportError(null);
+    // Reject before allocating the file text or parsing JSON. Validation still
+    // runs before either confirmation or any storage mutation.
+    if (file.size > MAX_BACKUP_BYTES) {
+      setImportError("Backup not accepted: the file exceeds the 10 MiB size limit.");
+      return;
+    }
     const validation = validateBackupJson(await file.text());
     if (!validation.ok) {
       // Specific first error, nothing mutated (export-format rule 2).
@@ -323,9 +330,9 @@ export function SettingsScreen(props: {
                     `Backup downloaded — ${document.plants.length} plant(s).`,
                   );
                 })
-                .catch((error: unknown) => {
-                  console.error("Export failed:", error);
-                  setBackupNote("Export failed — see the browser console.");
+                .catch(() => {
+                  console.error("Backup export failed.");
+                  setBackupNote("Export failed — no backup was downloaded. Try again.");
                 });
             }}
           >
@@ -353,8 +360,8 @@ export function SettingsScreen(props: {
               const file = event.target.files?.[0];
               event.target.value = "";
               if (file === undefined) return;
-              void onFilePicked(file).catch((error: unknown) => {
-                console.error("Backup file could not be read:", error);
+              void onFilePicked(file).catch(() => {
+                console.error("Backup file could not be read.");
                 setImportError("Backup not accepted: the file could not be read.");
               });
             }}
@@ -402,8 +409,8 @@ export function SettingsScreen(props: {
               setImportError(null);
               setBackupNote(`Restored ${count} plant(s) from the backup.`);
             })
-            .catch((error: unknown) => {
-              console.error("Import failed:", error);
+            .catch(() => {
+              console.error("Backup import failed.");
               setImportError(
                 "Restore failed — nothing was changed. Check the backup file.",
               );

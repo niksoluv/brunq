@@ -159,10 +159,169 @@ describe("validateBackup (export-format.md invariants 1–6)", () => {
     if (!result.ok) expect(result.error).toMatch(/intervalDays/);
   });
 
-  it("reports malformed JSON with an error, not an exception", () => {
-    const result = validateBackupJson("{not json");
+  it("reports malformed JSON without parser excerpts", () => {
+    const result = validateBackupJson(
+      '{"format":"brunq2.0-backup","private-sentinel":"do-not-echo",}',
+    );
+    expect(result).toEqual({ ok: false, error: "Not valid JSON." });
+  });
+
+  it("rejects impossible calendar dates in every imported date field", () => {
+    const mutations: [string, (document: BackupDocument) => void][] = [
+      ["addedAt", (document) => { document.plants[0]!.addedAt = "2026-02-30"; }],
+      ["lastCompletedAt", (document) => {
+        document.plants[0]!.activities[0]!.lastCompletedAt = "2026-02-30";
+      }],
+      ["nextDueAt", (document) => {
+        document.plants[0]!.activities[0]!.nextDueAt = "2026-02-30";
+      }],
+      ["completedAt", (document) => {
+        document.plants[0]!.logEntries.push({
+          id: "bad-date-log",
+          type: "watering",
+          completedAt: "2026-02-30",
+        });
+      }],
+    ];
+    for (const [field, mutate] of mutations) {
+      const bad = JSON.parse(JSON.stringify(valid)) as BackupDocument;
+      mutate(bad);
+      const result = validateBackup(bad);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error).toContain(field);
+    }
+  });
+
+  it("rejects duplicate plant ids before storage", () => {
+    const bad = JSON.parse(JSON.stringify(valid)) as BackupDocument;
+    bad.plants.push(JSON.parse(JSON.stringify(bad.plants[0])));
+    const result = validateBackup(bad);
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toMatch(/\S+/);
+    if (!result.ok) expect(result.error).toMatch(/plants\[1\]\.id.*unique/i);
+  });
+
+  it("requires one watering and unique activity types", () => {
+    const variants: BackupDocument["plants"][number]["activities"][] = [
+      [],
+      [{ type: "fertilizing", intervalDays: 30, lastCompletedAt: null, nextDueAt: "2026-12-31" }],
+      [
+        { type: "watering", intervalDays: 7, lastCompletedAt: null, nextDueAt: "2026-12-08" },
+        { type: "watering", intervalDays: 14, lastCompletedAt: null, nextDueAt: "2026-12-15" },
+      ],
+      [
+        { type: "watering", intervalDays: 7, lastCompletedAt: null, nextDueAt: "2026-12-08" },
+        { type: "humidity", intervalDays: 7, lastCompletedAt: null, nextDueAt: "2026-12-08" },
+        { type: "humidity", intervalDays: 14, lastCompletedAt: null, nextDueAt: "2026-12-15" },
+      ],
+    ];
+    for (const activities of variants) {
+      const bad = JSON.parse(JSON.stringify(valid)) as BackupDocument;
+      bad.plants[0]!.activities = activities;
+      const result = validateBackup(bad);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error).toMatch(/activities/i);
+    }
+  });
+
+  it("rejects unsafe or overflowing intervals without a new custom-interval ceiling", () => {
+    for (const intervalDays of [1.5, Number.MAX_SAFE_INTEGER + 1, Number.MAX_VALUE]) {
+      const bad = JSON.parse(JSON.stringify(valid)) as BackupDocument;
+      bad.plants[0]!.activities[0]!.intervalDays = intervalDays;
+      const result = validateBackup(bad);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error).toMatch(/intervalDays/i);
+    }
+
+    const overflow = JSON.parse(JSON.stringify(valid)) as BackupDocument;
+    overflow.plants[0]!.addedAt = "9999-12-31";
+    overflow.plants[0]!.activities[0]!.nextDueAt = "9999-12-31";
+    expect(validateBackup(overflow).ok).toBe(false);
+
+    for (const intervalDays of [730, 731, 5000]) {
+      const compatible = JSON.parse(JSON.stringify(valid)) as BackupDocument;
+      compatible.plants[0]!.activities[0]!.intervalDays = intervalDays;
+      expect(validateBackup(compatible).ok).toBe(true);
+    }
+  });
+
+  it("enforces documented note and identity lengths", () => {
+    const overNote = JSON.parse(JSON.stringify(valid)) as BackupDocument;
+    overNote.plants[0]!.logEntries.push({
+      id: "long-note",
+      type: "watering",
+      completedAt: "2026-12-05",
+      note: "n".repeat(501),
+    });
+    expect(validateBackup(overNote).ok).toBe(false);
+
+    for (const field of ["id", "speciesId"] as const) {
+      const bad = JSON.parse(JSON.stringify(valid)) as BackupDocument;
+      bad.plants[0]![field] = "x".repeat(129);
+      const result = validateBackup(bad);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error).toContain(field);
+    }
+
+    const longLogId = JSON.parse(JSON.stringify(valid)) as BackupDocument;
+    longLogId.plants[0]!.logEntries.push({
+      id: "l".repeat(129),
+      type: "watering",
+      completedAt: "2026-12-05",
+    });
+    expect(validateBackup(longLogId).ok).toBe(false);
+
+    const longExportMetadata = JSON.parse(JSON.stringify(valid)) as BackupDocument;
+    longExportMetadata.exportedAt += " ".repeat(41);
+    expect(validateBackup(longExportMetadata).ok).toBe(false);
+  });
+
+  it("bounds plant and per-document log collection sizes", () => {
+    const tooManyPlants = JSON.parse(JSON.stringify(valid)) as BackupDocument;
+    tooManyPlants.plants = Array.from({ length: 1001 }, (_, index) => ({
+      ...validPlant,
+      id: `plant-${index}`,
+    }));
+    expect(validateBackup(tooManyPlants).ok).toBe(false);
+
+    const tooManyLogs = JSON.parse(JSON.stringify(valid)) as BackupDocument;
+    tooManyLogs.plants[0]!.logEntries = Array.from({ length: 10_001 }, (_, index) => ({
+      id: `log-${index}`,
+      type: "watering",
+      completedAt: "2026-12-05",
+    }));
+    expect(validateBackup(tooManyLogs).ok).toBe(false);
+
+    const excessiveTotal = JSON.parse(JSON.stringify(valid)) as BackupDocument;
+    excessiveTotal.plants = Array.from({ length: 11 }, (_, plantIndex) => ({
+      ...validPlant,
+      id: `plant-${plantIndex}`,
+      logEntries: Array.from({ length: 5000 }, (_, logIndex) => ({
+        id: `log-${plantIndex}-${logIndex}`,
+        type: "watering" as const,
+        completedAt: "2026-12-05",
+      })),
+    }));
+    expect(validateBackup(excessiveTotal).ok).toBe(false);
+  });
+
+  it("does not stringify arbitrary invalid format or version values", () => {
+    for (const field of ["format", "version"] as const) {
+      const hostile = {
+        toJSON: () => { throw new Error("serialization-sentinel"); },
+      };
+      expect(() => validateBackup({ ...valid, [field]: hostile })).not.toThrow();
+      const result = validateBackup({ ...valid, [field]: hostile });
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error("hostile value unexpectedly passed");
+      expect(result.error).not.toContain("serialization-sentinel");
+    }
+  });
+
+  it("rejects oversized JSON before parsing", () => {
+    const oversized = " ".repeat(10 * 1024 * 1024 + 1);
+    const result = validateBackupJson(oversized);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/10 MiB|size limit/i);
   });
 });
 
@@ -232,6 +391,43 @@ describe("importBackup (replace-all, rule 4 re-computation)", () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]!.note).toBe("thoroughly");
   });
+
+  it("rejects unsafe scheduling before mutation and emits one sanitized failure", async () => {
+    await seedTwo();
+    await settingsRepository.get();
+    await db.careInfo.put({
+      id: "monstera-deliciosa::bundled",
+      speciesId: "monstera-deliciosa",
+      sourceId: "bundled",
+      sourceName: "bundled",
+      sourceUrl: "app://bundled-catalog",
+      fetchedAt: "2026-12-08T10:00:00.000Z",
+      payload: { tips: ["unchanged"] },
+    });
+    const readState = async (): Promise<unknown[]> => Promise.all([
+      db.plants.toArray(),
+      db.careLog.toArray(),
+      db.species.toArray(),
+      db.careInfo.toArray(),
+      db.settings.toArray(),
+    ]);
+    const before = JSON.stringify(await readState());
+    const invalid = await exportCollection();
+    invalid.plants[0]!.activities[0]!.intervalDays = Number.MAX_VALUE;
+    const events: EnrichmentDiagnosticEvent[] = [];
+
+    await expect(
+      importBackup(invalid, { diagnostics: (event) => events.push(event) }),
+    ).rejects.toThrow();
+    expect(JSON.stringify(await readState())).toBe(before);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      outcome: "failure",
+      code: "invalidBackup",
+      nextAction: "checkBackup",
+    });
+    expect(JSON.stringify(events)).not.toContain("Monstera A");
+  });
 });
 
 /* ------------------------------------------------------------------ */
@@ -255,6 +451,30 @@ function externalSpeciesRow(selectedId: number): Record<string, unknown> {
       matchedBy: "external",
       checkedAt: "2026-12-12T08:00:00.000Z",
     },
+  };
+}
+
+function backupExternalSpecies(selectedId: number): BackupExternalSpecies {
+  return {
+    id: `perenual:${selectedId}`,
+    selectedPerenualId: selectedId,
+    commonName: "Window Monstera",
+    botanicalName: "Monstera deliciosa",
+    aliases: ["window friend"],
+    careBaseline: { wateringIntervalDays: 14 },
+    baselineOrigin: "perenual",
+    sourceNote: "Species content supplied by Perenual (perenual.com).",
+    catalogOrigin: "perenual",
+  };
+}
+
+function validV2Shell(): BackupDocument {
+  return {
+    format: "brunq2.0-backup",
+    version: 2,
+    exportedAt: "2026-12-08T10:00:00.000Z",
+    plants: [],
+    externalSpecies: [],
   };
 }
 
@@ -311,6 +531,22 @@ describe("backup v2 export (003 T039, storage-export.md)", () => {
     expect(doc.version).toBe(2);
     expect(doc.externalSpecies).toEqual([]);
     expect(validateBackup(doc).ok).toBe(true);
+  });
+
+  it("refuses to export an unsafe external identity", async () => {
+    await seedExternalCollection();
+    const unsafeId = 1e21;
+    await db.species.put(externalSpeciesRow(unsafeId) as never);
+    await db.plants.put({
+      id: "unsafe-external-plant",
+      speciesId: "perenual:1e+21",
+      addedAt: "2026-12-12",
+      activities: [
+        { type: "watering", intervalDays: 14, lastCompletedAt: null, nextDueAt: "2026-12-26" },
+      ],
+    });
+
+    await expect(exportCollection()).rejects.toThrow(/safe integer/i);
   });
 
   it("keeps credentials, authenticated URLs, and cache payloads out of the backup", async () => {
@@ -478,6 +714,44 @@ describe("backup v2 import (003 T039)", () => {
     expect(importEvents[0]).toMatchObject({ outcome: "failure", nextAction: "checkBackup" });
     // No backup contents leak through diagnostics.
     expect(JSON.stringify(events)).not.toContain("Fernmark pot");
+  });
+
+  it("rejects unsafe exponential external ids before reference resolution", async () => {
+    await seedExternalCollection();
+    const bad = JSON.parse(JSON.stringify(await exportCollection())) as BackupDocument;
+    const entry = bad.externalSpecies![0]!;
+    entry.selectedPerenualId = 1e21;
+    entry.id = "perenual:1e+21";
+    bad.plants.find((plant) => plant.id === "ext-plant-1")!.speciesId = "perenual:1e+21";
+
+    const result = validateBackup(bad);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/selectedPerenualId.*safe integer/i);
+  });
+
+  it("bounds external species counts, names, aliases, and source notes", () => {
+    const excessive = {
+      ...validV2Shell(),
+      externalSpecies: Array.from({ length: 1001 }, (_, index) =>
+        backupExternalSpecies(index + 1),
+      ),
+    };
+    expect(validateBackup(excessive).ok).toBe(false);
+
+    const mutations: [string, unknown][] = [
+      ["commonName", "c".repeat(201)],
+      ["botanicalName", "b".repeat(201)],
+      ["aliases", Array.from({ length: 51 }, (_, index) => `alias-${index}`)],
+      ["aliases", ["a".repeat(201)]],
+      ["sourceNote", "s".repeat(1001)],
+    ];
+    for (const [field, value] of mutations) {
+      const entry = backupExternalSpecies(901) as unknown as Record<string, unknown>;
+      entry[field] = value;
+      const result = validateBackup({ ...validV2Shell(), externalSpecies: [entry] });
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error).toMatch(/aliases|commonName|botanicalName|sourceNote/);
+    }
   });
 
   it("names the exact field for malformed external species entries", async () => {

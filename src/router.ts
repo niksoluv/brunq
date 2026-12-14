@@ -12,7 +12,13 @@ export type Route =
 export function parseHash(hash: string): Route {
   const path = hash.replace(/^#/, "");
   if (path.startsWith("/plant/")) {
-    return { name: "plant", plantId: decodeURIComponent(path.slice("/plant/".length)) };
+    try {
+      return { name: "plant", plantId: decodeURIComponent(path.slice("/plant/".length)) };
+    } catch {
+      // Malformed external links are equivalent to an unknown route: keep the
+      // app bootable without exposing or re-logging the attacker-controlled hash.
+      return { name: "overview" };
+    }
   }
   switch (path) {
     case "":
